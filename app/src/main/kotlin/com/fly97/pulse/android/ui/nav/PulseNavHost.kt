@@ -1,18 +1,20 @@
 package com.fly97.pulse.android.ui.nav
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.fly97.pulse.android.PulseApp
 import com.fly97.pulse.android.ui.screens.DetailScreen
 import com.fly97.pulse.android.ui.screens.InboxScreen
 import com.fly97.pulse.android.ui.screens.LoginScreen
 import com.fly97.pulse.android.ui.screens.SettingsScreen
 
 object Routes {
-    const val LOGIN = "login"
     const val INBOX = "inbox"
     const val SETTINGS = "settings"
     const val DETAIL = "detail/{messageId}"
@@ -20,23 +22,40 @@ object Routes {
     fun detail(messageId: String) = "detail/$messageId"
 }
 
+/**
+ * 顶层：按登录态在「登录页」与「主界面导航」之间切换。
+ * 会话失效（401）时清除本地凭据并回到登录页。
+ */
 @Composable
-fun PulseNavHost() {
+fun PulseRoot(app: PulseApp) {
+    val loggedIn by app.authState.collectAsState()
+    val notice by app.notice.collectAsState()
+
+    if (loggedIn) {
+        PulseNavHost(
+            onSessionExpired = {
+                app.sessionStore.clearSession()
+                app.authState.value = false
+            },
+        )
+    } else {
+        LoginScreen(
+            onLogin = { app.authState.value = true },
+            notice = notice,
+            onNoticeShown = { app.notice.value = null },
+        )
+    }
+}
+
+@Composable
+fun PulseNavHost(onSessionExpired: () -> Unit) {
     val navController = rememberNavController()
-    NavHost(navController = navController, startDestination = Routes.LOGIN) {
-        composable(Routes.LOGIN) {
-            LoginScreen(
-                onLogin = {
-                    navController.navigate(Routes.INBOX) {
-                        popUpTo(Routes.LOGIN) { inclusive = true }
-                    }
-                },
-            )
-        }
+    NavHost(navController = navController, startDestination = Routes.INBOX) {
         composable(Routes.INBOX) {
             InboxScreen(
                 onOpenDetail = { id -> navController.navigate(Routes.detail(id)) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                onSessionExpired = onSessionExpired,
             )
         }
         composable(
@@ -46,6 +65,7 @@ fun PulseNavHost() {
             DetailScreen(
                 messageId = entry.arguments?.getString("messageId").orEmpty(),
                 onBack = { navController.popBackStack() },
+                onSessionExpired = onSessionExpired,
             )
         }
         composable(Routes.SETTINGS) {

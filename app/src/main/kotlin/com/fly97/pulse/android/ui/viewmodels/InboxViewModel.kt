@@ -1,0 +1,156 @@
+package com.fly97.pulse.android.ui.viewmodels
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.fly97.pulse.android.PulseApp
+import com.fly97.pulse.android.data.api.PulseApi
+import com.fly97.pulse.android.data.api.PulseException
+import com.fly97.pulse.android.data.api.PulseHttpException
+import com.fly97.pulse.android.data.api.userMessage
+import com.fly97.pulse.android.data.model.Message
+import com.fly97.pulse.android.data.model.Stats
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class InboxUiState(
+    val loading: Boolean = true,
+    val refreshing: Boolean = false,
+    val loadingMore: Boolean = false,
+    val messages: List<Message> = emptyList(),
+    val hasMore: Boolean = false,
+    val stats: Stats? = null,
+    /** all | unread | read | archived */
+    val filter: String = "all",
+    val query: String = "",
+    val error: String? = null,
+    val expired: Boolean = false,
+    val notice: String? = null,
+)
+
+/** 收件箱：列表、筛选、搜索、游标分页、统计与全部已读。 */
+class InboxViewModel(private val api: PulseApi) : ViewModel() {
+
+    private val _state = MutableStateFlow(InboxUiState())
+    val state: StateFlow<InboxUiState> = _state.asStateFlow()
+
+    private var cursor: String? = null
+    private var searchJob: Job? = null
+
+    fun load(reset: Boolean = true) {
+        viewModelScope.launch {
+            _state.update {
+                when {
+                    reset && it.messages.isEmpty() -> it.copy(loading = true, refreshing = false, error = null)
+                    reset -> it.copy(loading = false, refreshing = true, error = null)
+                    else -> it.copy(loadingMore = true)
+                }
+            }
+            val status = _state.value.filter.takeIf { it != "all" }
+            val query = _state.value.query.trim().takeIf { it.isNotEmpty() }
+            try {
+                val page = api.fetchMessages(
+                    status = status,
+                    cursor = if (reset) null else cursor,
+                    query = query,
+                )
+                cursor = page.nextCursor
+                _state.update {
+                    it.copy(
+                        messages = if (reset) page.messages else it.messages + page.messages,
+                        hasMore = page.hasMore,
+                        loading = false,
+                        refreshing = false,
+                        loadingMore = false,
+                        error = null,
+                    )
+                }
+                if (reset) loadStats()
+            } catch (e: PulseException) {
+                _state.update { it.copy(loading = false, refreshing = false, loadingMore = false) }
+                handleError(e)
+            }
+        }
+    }
+
+    fun refresh() = load(reset = true)
+
+    fun loadMore() {
+        val s = _state.value
+        if (s.loading || s.refreshing || s.loadingMore || !s.hasMore) return
+        load(reset = false)
+    }
+
+    fun setFilter(filter: String) {
+        if (_state.value.filter == filter) return
+        _state.update { it.copy(filter = filter) }
+        load(reset = true)
+    }
+
+    fun onQueryChange(query: String) {
+        _state.update { it.copy(query = query) }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            delay(400)
+            load(reset = true)
+        }
+    }
+
+    fun markAllRead() {
+        viewModelScope.launch {
+            try {
+                val updated = api.markAllRead()
+                _state.update {
+                    it.copy(notice = if (updated > 0) "已将 $updated 条消息标为已读" else "没有未读消息")
+                }
+                load(reset = true)
+            } catch (e: PulseException) {
+                handleError(e)
+            }
+        }
+    }
+
+    fun clearError() {
+        _state.update { it.copy(error = null) }
+    }
+
+    fun clearNotice() {
+        _state.update { it.copy(notice = null) }
+    }
+
+    private fun loadStats() {
+        viewModelScope.launch {
+            try {
+                val stats = api.fetchStats()
+                _state.update { it.copy(stats = stats) }
+            } catch (e: PulseException) {
+                // 统计失败不阻塞列表；只有 401 视为会话失效。
+                if (e is PulseHttpException && e.status == 401) handleError(e)
+            }
+        }
+    }
+
+    private fun handleError(e: PulseException) {
+        if (e is PulseHttpException && e.status == 401) {
+            _state.update { it.copy(expired = true, loading = false, refreshing = false, loadingMore = false) }
+        } else {
+            _state.update { it.copy(error = e.userMessage()) }
+        }
+    }
+
+    companion object {
+        val Factory: ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as PulseApp
+                InboxViewModel(app.api)
+            }
+        }
+    }
+}

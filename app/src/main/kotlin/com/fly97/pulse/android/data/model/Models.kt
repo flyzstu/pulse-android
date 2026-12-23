@@ -1,0 +1,95 @@
+package com.fly97.pulse.android.data.model
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+
+/** 服务端错误封套：{"error":{"code","message","request_id"}} */
+@Serializable
+data class ErrorDetail(
+    val code: String,
+    val message: String,
+    val request_id: String? = null,
+)
+
+@Serializable
+data class ErrorEnvelope(val error: ErrorDetail)
+
+/** GET /api/v1/auth/info */
+@Serializable
+data class AuthInfo(val mode: String, val login_url: String = "")
+
+@Serializable
+data class AuthInfoEnvelope(val data: AuthInfo)
+
+/** GET /api/v1/session */
+@Serializable
+data class SessionInfo(val authenticated: Boolean, val mode: String? = null)
+
+@Serializable
+data class SessionEnvelope(val data: SessionInfo)
+
+@Serializable
+data class SourceSummary(val id: String = "", val name: String = "")
+
+/** 消息对象，字段对照 pulse-server internal/httpapi/messages.go 的 message 结构。 */
+@Serializable
+data class Message(
+    val id: String,
+    val title: String,
+    val body: String? = null,
+    val source: SourceSummary? = null,
+    val channel: String = "",
+    val priority: String = "normal",
+    val status: String = "unread",
+    val starred: Boolean = false,
+    val dedup_key: String? = null,
+    val reply_count: Long = 0,
+    val payload: JsonObject? = null,
+    val created_at: String = "",
+    val read_at: String? = null,
+    val archived_at: String? = null,
+)
+
+@Serializable
+data class MessageEnvelope(val data: Message)
+
+@Serializable
+data class PageMeta(val has_more: Boolean = false, val next_cursor: String? = null)
+
+@Serializable
+data class MessageListEnvelope(
+    val data: List<Message> = emptyList(),
+    val meta: PageMeta? = null,
+)
+
+data class MessagePage(
+    val messages: List<Message>,
+    val hasMore: Boolean,
+    val nextCursor: String?,
+)
+
+/** GET /api/v1/stats */
+@Serializable
+data class Stats(
+    val unread: Int = 0,
+    val total: Int = 0,
+    val archived: Int = 0,
+    val critical_unread: Int = 0,
+)
+
+@Serializable
+data class StatsEnvelope(val data: Stats)
+
+/** POST /api/v1/messages/mark-all-read */
+@Serializable
+data class MarkAllReadEnvelope(val data: MarkAllReadResult)
+
+@Serializable
+data class MarkAllReadResult(val updated: Int = 0)
+
+/** PATCH /api/v1/messages/{id} 请求体；服务端 DisallowUnknownFields，只允许这两个字段。 */
+@Serializable
+data class UpdateMessageRequest(
+    val status: String? = null,
+    val starred: Boolean? = null,
+)

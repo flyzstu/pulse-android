@@ -4,7 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.fly97.pulse.android.ui.nav.PulseNavHost
+import com.fly97.pulse.android.ui.nav.PulseRoot
 import com.fly97.pulse.android.ui.theme.PulseTheme
 
 class MainActivity : ComponentActivity() {
@@ -13,7 +13,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             PulseTheme {
-                PulseNavHost()
+                PulseRoot(app = application as PulseApp)
             }
         }
     }
