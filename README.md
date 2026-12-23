@@ -79,6 +79,62 @@ app/src/main/kotlin/com/fly97/pulse/android/
 
 `./gradlew testDebugUnitTest` 覆盖：接口契约（MockWebServer：路径、方法、Cookie/CSRF 头、Origin、body、**重定向拒绝且不跟随**、**会话 `data.authenticated` 严格解析与 200 HTML 拒绝**、**ws-ticket 票据接口**）、会话派生、URL 规范化与 **严格同源判定**（前缀/userinfo/仿冒域名）、错误文案映射、**缓存序列化与作用域隔离/在途回写拒绝**、FCM 载荷解析（含频道字段）、**WS 帧解析与同源 URL 构造（凭证不落 URL）**、**RealtimeClient 状态机（连接去退避时序、断开停连、retryable/invalid_sequence 中止、lastSequence 补同步、resync 立即重 resume 与同游标防死循环、水位倒退归一、旧回调纪元隔离、后台保留/退出清零/切服作废游标）**、**退避曲线（指数/封顶/抖动界）**、**通知渠道/分组/摘要 id 归一、消息 id UUID 校验（防伪造 extra）**。共 83 个用例。
 
+## 持续集成与发布（Gitea Actions）
+
+工作流：`.gitea/workflows/android-ci.yml`，约定与工作区 `node-proxy-controller` / `tvplayer-app` 等仓库一致（`ubuntu-latest`、`actions/checkout@v4`、`actions/setup-java@v4`、`set -euo pipefail`、`::error::` 注解、curl 直连 Gitea Release API）。
+
+### 触发与密钥权限边界
+
+| 触发 | 任务 | secrets |
+| --- | --- | --- |
+| 分支 push / PR | `test`：`testDebugUnitTest` + `assembleDebug` | **不引用任何 secrets** |
+| tag push `v*.*.*` | `test` → `release`（`needs` 串联） | 仅 `release` 任务注入发布密钥 |
+
+- 普通分支/PR 的 job 从不读取发布密钥；发布仅在 `push` 到 `refs/tags/v*` 时由 job `if` 放行；
+- `release` 首步校验 tag 必须为 `vX.Y.Z` 语义化格式，且与 `app/build.gradle.kts` 的 `versionName` 一致，不一致**拒绝发布**（先 bump versionName 再打 tag）。
+
+### 仓库 secrets（只在 release 任务引用）
+
+| secret | 必填 | 说明 |
+| --- | --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | 是 | base64 编码的 release 签名库（.jks），解码到 `$RUNNER_TEMP`，步骤结束清理 |
+| `ANDROID_KEYSTORE_PASSWORD` | 是 | 签名库口令 |
+| `ANDROID_KEY_ALIAS` | 是 | 密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 是 | 密钥口令 |
+| `FIREBASE_GOOGLE_SERVICES_JSON` | 否 | 存在则写入 `app/google-services.json`，产物能力 `fcm-enabled`；缺省 `fcm-disabled`，构建照常 |
+
+四个签名变量**缺一不可**：Gradle `checkReleaseSigning` 任务在 `assembleRelease` / `bundleRelease` / `packageRelease` 前执行，缺配置/签名库不存在时**显式失败并列出缺失项**，绝不回退 debug 签名、绝不输出未签名 release。
+
+### 签名校验与产物
+
+- `apksigner verify --print-certs`：未签名/损坏直接失败；证书含 `Android Debug` 直接失败（**禁止 debug 冒充 release**）；`verify -v` 必须 `Verifies` 且 `v2 scheme: true`（minSdk 26 设备安装依赖 v2；AGP 8 对 minSdk≥24 不产出 v1，故不强制 v1）；
+- 产物：`pulse-android-vX.Y.Z.apk` + `pulse-android-vX.Y.Z.apk.sha256` + `BUILD_INFO.txt`（版本、tag、签名结论、`fcm=` 能力），幂等上传 Gitea Release（同名资产先删后传，重跑一致）。
+
+### 产物能力（Firebase 可选，BUILD_INFO 记录）
+
+- `fcm-disabled`（默认）：登录、收件箱、详情、实时 WebSocket、本地缓存、通知权限等全部可用；**无 FCM 推送接收**；
+- `fcm-enabled`（release 任务注入 `FIREBASE_GOOGLE_SERVICES_JSON`）：额外具备 FCM 接收、设备注册/轮换与点击详情；端到端投递仍取决于服务端 `PULSE_FCM_*` 配置与真实联调（见上文限制）。
+
+### 本地等价验证（无需任何发布密钥）
+
+```bash
+# 1) 临时测试签名构建 release 并校验（正式发布用仓库 secrets 中的签名库）
+keytool -genkeypair -keystore /tmp/test.jks -alias test -keyalg RSA -keysize 2048 \
+  -validity 30 -dname "CN=Test" -storepass test -keypass test -noprompt
+ANDROID_KEYSTORE_PATH=/tmp/test.jks ANDROID_KEYSTORE_PASSWORD=test \
+ANDROID_KEY_ALIAS=test ANDROID_KEY_PASSWORD=test ./gradlew clean assembleRelease
+/opt/android-sdk/build-tools/35.0.0/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk
+
+# 2) 缺配置必须显式失败（禁止 debug 冒充 release）
+./gradlew assembleRelease   # 预期：checkReleaseSigning 失败并列出 4 个缺失变量
+
+# 3) debug 与单测（无需签名变量）
+./gradlew clean assembleDebug testDebugUnitTest
+
+# 4) 静态检查工作流
+actionlint .gitea/workflows/android-ci.yml
+```
+
 ## 实时 WebSocket（对照 ../pulse websocket-v1 契约）
 
 - **握手**：`POST /api/v1/ws-ticket`（会话 + CSRF）取一次性票据 → `GET /api/v1/ws?ticket=`；**只携带票据与 `Origin` 头，不带会话 Cookie**，URL 仅由配置的服务器地址同源派生（https→wss），凭证不落 URL、不跨域

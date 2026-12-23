@@ -10,6 +10,21 @@ if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
 
+// ---------------------------------------------------------------------------
+// 发布签名（仅 release）。四个环境变量必须齐全才允许 release 打包；
+// 缺失时 checkReleaseSigning 显式失败——绝不回退 debug 签名、绝不输出
+// 未签名 release（禁止 debug 冒充 release）。debug 构建不读取这些变量。
+// ---------------------------------------------------------------------------
+fun env(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() }
+
+val releaseKeystorePath = env("ANDROID_KEYSTORE_PATH")
+val releaseKeystorePassword = env("ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyAlias = env("ANDROID_KEY_ALIAS")
+val releaseKeyPassword = env("ANDROID_KEY_PASSWORD")
+val releaseSigningReady = listOf(
+    releaseKeystorePath, releaseKeystorePassword, releaseKeyAlias, releaseKeyPassword,
+).all { it != null }
+
 android {
     namespace = "com.fly97.pulse.android"
     compileSdk = 35
@@ -22,6 +37,17 @@ android {
         versionName = "0.1.0"
     }
 
+    signingConfigs {
+        if (releaseSigningReady) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -29,6 +55,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // 只挂正式签名；配置缺失时由 checkReleaseSigning 显式失败，
+            // 不提供 debug 回退、不输出未签名 release。
+            if (releaseSigningReady) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -78,4 +109,35 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+}
+
+// 发布签名缺失/不完整时，任何 release 打包任务显式失败（明确报出缺哪些
+// 变量），而不是静默产出未签名 APK 或回退 debug 签名。
+val checkReleaseSigning = tasks.register("checkReleaseSigning") {
+    group = "verification"
+    description = "校验发布签名环境变量齐全且签名库存在"
+    doFirst {
+        if (!releaseSigningReady) {
+            val missing = buildList {
+                if (releaseKeystorePath == null) add("ANDROID_KEYSTORE_PATH")
+                if (releaseKeystorePassword == null) add("ANDROID_KEYSTORE_PASSWORD")
+                if (releaseKeyAlias == null) add("ANDROID_KEY_ALIAS")
+                if (releaseKeyPassword == null) add("ANDROID_KEY_PASSWORD")
+            }
+            throw GradleException(
+                "发布签名配置缺失：$missing。release 必须使用正式签名，" +
+                    "禁止以 debug 签名冒充或输出未签名 APK；debug 构建无需这些变量。"
+            )
+        }
+        val keystore = rootProject.file(releaseKeystorePath!!)
+        if (!keystore.isFile) {
+            throw GradleException("签名库文件不存在：ANDROID_KEYSTORE_PATH=$keystore")
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == "assembleRelease" || name == "bundleRelease" || name == "packageRelease") {
+        dependsOn(checkReleaseSigning)
+    }
 }
