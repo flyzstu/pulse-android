@@ -34,6 +34,9 @@ fun PulseRoot(app: PulseApp) {
     val pendingMessageId by app.pendingMessageId.collectAsState()
 
     if (loggedIn) {
+        // 登录成功：注册/轮换设备与 FCM 令牌（无 Firebase 配置时内部静默跳过，
+        // 失败只记录日志，不阻塞主界面）。
+        LaunchedEffect(loggedIn) { app.deviceRegistrar.registerAfterLogin() }
         PulseNavHost(
             onSessionExpired = {
                 app.sessionStore.clearSession()

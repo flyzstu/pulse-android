@@ -11,6 +11,7 @@ import com.fly97.pulse.android.data.api.PulseApi
 import com.fly97.pulse.android.data.api.PulseException
 import com.fly97.pulse.android.data.api.userMessage
 import com.fly97.pulse.android.data.cache.MessageCache
+import com.fly97.pulse.android.data.device.DeviceRegistrar
 import com.fly97.pulse.android.data.session.SessionStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +29,7 @@ class SettingsViewModel(
     private val api: PulseApi,
     private val store: SessionStore,
     private val cache: MessageCache,
+    private val deviceRegistrar: DeviceRegistrar,
     private val authState: MutableStateFlow<Boolean>,
     private val notice: MutableStateFlow<String?>,
 ) : ViewModel() {
@@ -39,6 +41,8 @@ class SettingsViewModel(
         if (_state.value.loggingOut) return
         _state.update { it.copy(loggingOut = true) }
         viewModelScope.launch {
+            // 退出解绑：会话仍有效时先注销服务端 FCM 令牌（失败不阻断退出）。
+            deviceRegistrar.unregisterOnLogout()
             var failure: String? = null
             try {
                 api.logout()
@@ -64,7 +68,14 @@ class SettingsViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as PulseApp
-                SettingsViewModel(app.api, app.sessionStore, app.messageCache, app.authState, app.notice)
+                SettingsViewModel(
+                    app.api,
+                    app.sessionStore,
+                    app.messageCache,
+                    app.deviceRegistrar,
+                    app.authState,
+                    app.notice,
+                )
             }
         }
     }

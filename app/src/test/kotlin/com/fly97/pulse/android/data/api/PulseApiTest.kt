@@ -338,4 +338,63 @@ class PulseApiTest {
             assertTrue(e.message!!.contains("JSON"))
         }
     }
+
+    @Test
+    fun `registerDevice posts session csrf origin with fcm token`() = runBlocking {
+        enqueue(
+            """{"data":{"id":"dev-1","installation_id":"inst-12345678","name":"Pulse Android","platform":"android","enabled":true,"min_priority":"low","fcm_enabled":true}}""",
+        )
+        val device = api.registerDevice("inst-12345678", "android", "Pulse Android", "tok-abcdef123456")
+        assertEquals("dev-1", device.id)
+        assertTrue(device.fcm_enabled)
+
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/devices", req.path)
+        assertEquals("pulse_session=$token; pulse_csrf=$csrf", req.getHeader("Cookie"))
+        assertEquals(csrf, req.getHeader("X-CSRF-Token"))
+        assertEquals(PulseApi.originOf(baseUrl), req.getHeader("Origin"))
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("\"installation_id\":\"inst-12345678\""))
+        assertTrue(body.contains("\"platform\":\"android\""))
+        assertTrue(body.contains("\"fcm_token\":\"tok-abcdef123456\""))
+        assertFalse(body.contains("fcm_token\":null"))
+    }
+
+    @Test
+    fun `registerDevice omits fcm token when not provided`() = runBlocking {
+        enqueue("""{"data":{"id":"dev-2","installation_id":"inst-12345678","fcm_enabled":false}}""")
+        val device = api.registerDevice("inst-12345678", "android", "Pulse Android")
+        assertFalse(device.fcm_enabled)
+        val body = server.takeRequest().body.readUtf8()
+        assertFalse(body.contains("fcm_token"))
+    }
+
+    @Test
+    fun `unregisterFcm deletes device token with session headers`() = runBlocking {
+        enqueue("""{"data":{"id":"dev-1","fcm_enabled":false}}""")
+        api.unregisterFcm("dev-1")
+        val req = server.takeRequest()
+        assertEquals("DELETE", req.method)
+        assertEquals("/api/v1/devices/dev-1/fcm", req.path)
+        assertEquals("pulse_session=$token; pulse_csrf=$csrf", req.getHeader("Cookie"))
+        assertEquals(csrf, req.getHeader("X-CSRF-Token"))
+        assertEquals(PulseApi.originOf(baseUrl), req.getHeader("Origin"))
+    }
+
+    @Test
+    fun `device endpoints fail fast without session`() {
+        try {
+            runBlocking { anonymousApi().registerDevice("inst-12345678", "android", "Pulse Android", "tok-abcdef123456") }
+            fail("未登录注册设备应抛出 PulseHttpException")
+        } catch (e: PulseHttpException) {
+            assertEquals(401, e.status)
+        }
+        try {
+            runBlocking { anonymousApi().unregisterFcm("dev-1") }
+            fail("未登录注销 FCM 应抛出 PulseHttpException")
+        } catch (e: PulseHttpException) {
+            assertEquals(401, e.status)
+        }
+    }
 }

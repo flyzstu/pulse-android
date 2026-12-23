@@ -10,14 +10,18 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.fly97.pulse.android.MainActivity
+import com.fly97.pulse.android.PulseApp
 import com.fly97.pulse.android.R
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * FCM 接收：展示本地通知，点击进入对应消息详情。
- * 注意：服务端目前没有 FCM token 注册与下发接口（见 README），
- * onNewToken 只记录日志，不上传——不虚构可用推送链路。
+ * onNewToken 通过会话 + CSRF 接口（POST /api/v1/devices）上报轮换；
+ * 无 Firebase 配置或未登录时静默跳过，服务端缺 FCM 配置时投递不产生。
  */
 class PulseFcmService : FirebaseMessagingService() {
 
@@ -27,7 +31,17 @@ class PulseFcmService : FirebaseMessagingService() {
     }
 
     override fun onNewToken(token: String) {
-        Log.i(TAG, "FCM token 已刷新；服务端未实现 token 注册接口，暂不上传")
+        val app = applicationContext as? PulseApp ?: return
+        if (!PushManager.isConfigured(this)) return
+        if (!app.sessionStore.hasSession()) {
+            Log.i(TAG, "FCM token 已刷新；未登录，留待下次登录时上报")
+            return
+        }
+        // 一次性上报，失败仅记录（DeviceRegistrar 内部吞错）。
+        CoroutineScope(Dispatchers.IO).launch {
+            app.deviceRegistrar.rotateToken(token)
+        }
+        Log.i(TAG, "FCM token 已刷新，已上报轮换")
     }
 
     private fun showNotification(payload: PushPayload) {

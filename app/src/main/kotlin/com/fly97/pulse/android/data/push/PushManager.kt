@@ -5,6 +5,9 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * Firebase 可选接入：
@@ -34,4 +37,27 @@ object PushManager {
         }
         manager.createNotificationChannel(channel)
     }
+
+    /**
+     * 读取本机当前 FCM 注册令牌；未配置 Firebase、Play 服务缺失或
+     * 获取失败一律返回 null（调用方据此静默跳过，不上传任何内容）。
+     */
+    suspend fun fetchRegistrationToken(context: Context): String? =
+        suspendCancellableCoroutine { continuation ->
+            if (!isConfigured(context)) {
+                continuation.resume(null)
+                return@suspendCancellableCoroutine
+            }
+            try {
+                FirebaseMessaging.getInstance().token
+                    .addOnSuccessListener { token ->
+                        if (continuation.isActive) continuation.resume(token)
+                    }
+                    .addOnFailureListener {
+                        if (continuation.isActive) continuation.resume(null)
+                    }
+            } catch (e: Exception) {
+                if (continuation.isActive) continuation.resume(null)
+            }
+        }
 }

@@ -3,6 +3,8 @@ package com.fly97.pulse.android
 import android.app.Application
 import com.fly97.pulse.android.data.api.PulseApi
 import com.fly97.pulse.android.data.cache.MessageCache
+import com.fly97.pulse.android.data.device.DeviceRegistrar
+import com.fly97.pulse.android.data.device.DeviceStore
 import com.fly97.pulse.android.data.push.PushManager
 import com.fly97.pulse.android.data.session.SessionStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +16,10 @@ class PulseApp : Application() {
     lateinit var api: PulseApi
         private set
     lateinit var messageCache: MessageCache
+        private set
+    lateinit var deviceStore: DeviceStore
+        private set
+    lateinit var deviceRegistrar: DeviceRegistrar
         private set
 
     /** 顶层登录态：false 时显示登录页，true 时显示主界面。 */
@@ -35,6 +41,8 @@ class PulseApp : Application() {
             baseUrl = { sessionStore.serverUrl },
             credentials = { sessionStore.credentials() },
         )
+        deviceStore = DeviceStore(this)
+        deviceRegistrar = DeviceRegistrar(this, api, deviceStore)
         // Firebase 未配置时静默跳过，不影响启动。
         PushManager.initIfConfigured(this)
     }

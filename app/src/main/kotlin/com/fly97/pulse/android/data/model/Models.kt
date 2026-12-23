@@ -93,3 +93,35 @@ data class UpdateMessageRequest(
     val status: String? = null,
     val starred: Boolean? = null,
 )
+
+/** POST /api/v1/devices — 注册设备并注册/轮换 FCM 令牌（会话 + CSRF）。 */
+@Serializable
+data class RegisterDeviceRequest(
+    val installation_id: String,
+    val name: String,
+    val platform: String,
+    val fcm_token: String? = null,
+)
+
+@Serializable
+data class DeviceRecord(
+    val id: String,
+    val installation_id: String = "",
+    val name: String = "",
+    val identifier: String = "",
+    val platform: String = "",
+    val enabled: Boolean = true,
+    val min_priority: String = "low",
+    /** 仅表示服务端是否存有可用令牌；响应从不回显令牌本身。 */
+    val fcm_enabled: Boolean = false,
+)
+
+@Serializable
+data class DeviceEnvelope(val data: DeviceRecord)
+
+/** DELETE /api/v1/devices/{id}/fcm 响应。 */
+@Serializable
+data class FcmUnregisterEnvelope(val data: FcmUnregisterResult)
+
+@Serializable
+data class FcmUnregisterResult(val id: String, val fcm_enabled: Boolean = false)

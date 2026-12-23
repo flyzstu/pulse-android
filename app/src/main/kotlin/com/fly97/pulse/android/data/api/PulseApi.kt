@@ -2,12 +2,15 @@ package com.fly97.pulse.android.data.api
 
 import com.fly97.pulse.android.data.model.AuthInfo
 import com.fly97.pulse.android.data.model.AuthInfoEnvelope
+import com.fly97.pulse.android.data.model.DeviceEnvelope
+import com.fly97.pulse.android.data.model.DeviceRecord
 import com.fly97.pulse.android.data.model.ErrorEnvelope
 import com.fly97.pulse.android.data.model.MarkAllReadEnvelope
 import com.fly97.pulse.android.data.model.Message
 import com.fly97.pulse.android.data.model.MessageEnvelope
 import com.fly97.pulse.android.data.model.MessageListEnvelope
 import com.fly97.pulse.android.data.model.MessagePage
+import com.fly97.pulse.android.data.model.RegisterDeviceRequest
 import com.fly97.pulse.android.data.model.SessionEnvelope
 import com.fly97.pulse.android.data.model.Stats
 import com.fly97.pulse.android.data.model.StatsEnvelope
@@ -334,6 +337,40 @@ class PulseApi(
     /** DELETE /api/v1/session — 撤销服务端会话，204。 */
     suspend fun logout(): Unit = withContext(Dispatchers.IO) {
         val url = apiHttpUrl("/api/v1/session")
+        execute(request("DELETE", url)) { }
+    }
+
+    /**
+     * POST /api/v1/devices — 注册设备并注册/轮换 FCM 令牌。
+     * 同一 installation_id 再次上报即轮换（替换令牌并恢复投递）；
+     * 会话 + CSRF 保护，响应只含 fcm_enabled，不回显令牌。
+     */
+    suspend fun registerDevice(
+        installationId: String,
+        platform: String,
+        name: String,
+        fcmToken: String? = null,
+    ): DeviceRecord = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(
+            RegisterDeviceRequest(
+                installation_id = installationId,
+                name = name,
+                platform = platform,
+                fcm_token = fcmToken,
+            ),
+        )
+        execute(request("POST", apiHttpUrl("/api/v1/devices"), body)) {
+            json.decodeFromString<DeviceEnvelope>(it).data
+        }
+    }
+
+    /** DELETE /api/v1/devices/{id}/fcm — 注销 FCM 令牌（退出登录/卸载时调用）。 */
+    suspend fun unregisterFcm(deviceId: String): Unit = withContext(Dispatchers.IO) {
+        val url = apiHttpUrl("/api/v1/devices")
+            .newBuilder()
+            .addPathSegment(deviceId)
+            .addPathSegment("fcm")
+            .build()
         execute(request("DELETE", url)) { }
     }
 }

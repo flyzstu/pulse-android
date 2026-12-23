@@ -32,16 +32,21 @@ Pulse 消息中心的原生 Android 客户端（Kotlin + Jetpack Compose + Mater
   - 缺少 `google-services.json` 时：`google-services` 插件不启用、Firebase 不初始化，应用照常构建运行（manifest 已 `tools:node="remove"` 移除自动初始化 Provider，由 `PushManager` 在确认配置存在后手动初始化）
 - **启用步骤**：把 Firebase 控制台的 `google-services.json` 放到 `app/google-services.json`（已在 `.gitignore`，不会入库），重新构建即可。项目需在 Firebase 控制台启用 Cloud Messaging。
 
-### 服务端现状（明确说明，不虚构可用推送）
+### 服务端配套与联调状态（P4）
 
-截至本客户端开发时，服务端**未实现**以下接口：
+服务端（pulse 仓库）已实现 FCM 配套能力：
 
-| 接口 | 状态 |
+| 能力 | 状态 |
 | --- | --- |
-| FCM token 注册/上传 | 服务端无此接口 → 客户端 `onNewToken` 仅记录本地日志，不上传 |
-| 服务端向 FCM 下发推送 | 服务端目前只有 Web Push（VAPID）、Bark、ntfy、Webhook 四条通道，无 FCM 发送 |
+| FCM token 注册/轮换/注销 | ✅ `POST /api/v1/devices` 携带 `fcm_token`（同一 `installation_id` 再次上报即轮换）、`DELETE /api/v1/devices/{id}/fcm`，均为会话 + CSRF。客户端：登录后注册（`DeviceRegistrar.registerAfterLogin`）、`onNewToken` 轮换、退出登录解绑（`unregisterOnLogout`，先于会话撤销） |
+| 服务端向 FCM 下发推送 | ✅ 服务端配置 `PULSE_FCM_PROJECT_ID` + `PULSE_FCM_CREDENTIALS_FILE` 后启用（FCM HTTP v1，标准 OAuth2 服务账号流）；**未配置时 FCM 关闭，Web Push / Bark / ntfy / Webhook 不受影响** |
 
-因此：**配置 Firebase 后客户端具备接收与展示能力，但当前服务端不会通过 FCM 发送消息，端到端推送暂不可用**。待服务端接入 FCM 后，客户端无需改动即可工作（载荷字段约定 `message_id/title/body/priority`，与服务端 Web Push 载荷一致）。
+**未联调限制（重要，不虚构可用推送）**：
+
+- 服务端投递与令牌失效链路仅用本地 `httptest` 模拟 OAuth2 token 端点与 FCM v1 端点完成单元测试，**未与真实 Firebase 项目联调、未发送任何真实通知**；
+- 客户端的注册/轮换/注销仅以 MockWebServer 契约测试覆盖，**未在真实设备与 Play 服务上端到端验证**；
+- 端到端可用性（本机令牌获取、后台数据消息送达、通知展示与点击详情）需在配置真实 `google-services.json`（客户端）与服务端 FCM 凭据后实测；
+- 载荷字段约定 `message_id/title/body/priority`（数据消息），与服务端 Web Push 载荷一致，客户端据此渲染通知并跳转详情。
 
 ## 安全设计
 
