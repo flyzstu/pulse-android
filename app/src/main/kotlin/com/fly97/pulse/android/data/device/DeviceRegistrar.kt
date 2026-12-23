@@ -2,8 +2,8 @@ package com.fly97.pulse.android.data.device
 
 import android.content.Context
 import android.util.Log
-import androidx.core.app.NotificationManagerCompat
 import com.fly97.pulse.android.data.api.PulseApi
+import com.fly97.pulse.android.data.push.NotificationHelper
 import com.fly97.pulse.android.data.push.PushManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -45,9 +45,9 @@ class DeviceRegistrar(
             .onFailure { Log.w(TAG, "FCM 令牌注销失败: ${it.message}") }
     }
 
-    /** 退出登录后清理本机已展示的通知，避免登出后仍看到推送。 */
+    /** 退出登录后清理本机已展示的全部通知（含各频道摘要），避免登出后仍看到推送。 */
     fun clearShownNotifications() {
-        runCatching { NotificationManagerCompat.from(context).cancelAll() }
+        runCatching { NotificationHelper.clearAll(context) }
             .onFailure { Log.w(TAG, "清理本机通知失败: ${it.message}") }
     }
 

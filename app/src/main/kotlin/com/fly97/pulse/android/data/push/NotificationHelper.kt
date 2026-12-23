@@ -37,6 +37,9 @@ object NotificationHelper {
 
     fun groupKey(channel: String): String = "pulse_channel_" + sanitizeChannel(channel)
 
+    /** 频道摘要通知 id（与子通知 id 空间独立、频道间稳定唯一）。 */
+    fun summaryId(channel: String): Int = ("pulse-summary:" + sanitizeChannel(channel)).hashCode()
+
     /** 消息 id 必须是合法 UUID（防外部伪造 extra 触发跳转/标读）。 */
     fun isValidMessageId(id: String?): Boolean {
         if (id.isNullOrBlank() || id.length > 64) return false
@@ -67,8 +70,68 @@ object NotificationHelper {
         val notification = build(context, payload, notificationId)
         return runCatching {
             manager.notify(notificationId, notification)
+            // 子通知发出后同步频道摘要（数量以系统当前活跃通知为准）。
+            syncSummary(context, payload.channel)
             notificationId
         }.getOrNull()
+    }
+
+    /**
+     * 频道分组摘要：数量从系统活跃通知实时统计（自动涵盖用户划掉的情况），
+     * 摘要被处理/清空时同步撤销或更新。
+     */
+    private fun syncSummary(context: Context, channel: String, excludeId: Int? = null) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val group = groupKey(channel)
+        val active = runCatching { manager.activeNotifications.toList() }.getOrNull() ?: return
+        val children = active.filter { status ->
+            status.notification.group == group &&
+                (status.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY) == 0 &&
+                status.id != excludeId
+        }
+        if (children.isEmpty()) {
+            runCatching { manager.cancel(summaryId(channel)) }
+            return
+        }
+        val summary = NotificationCompat.Builder(context, channelId(channel))
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Pulse · " + sanitizeChannel(channel))
+            .setContentText("${children.size} 条通知")
+            .setNumber(children.size)
+            .setGroup(group)
+            .setGroupSummary(true)
+            .setAutoCancel(true)
+            .setContentIntent(inboxIntent(context))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        runCatching { manager.notify(summaryId(channel), summary) }
+    }
+
+    /** 摘要点击 → 打开收件箱（不带消息 extra）。 */
+    private fun inboxIntent(context: Context): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            context,
+            summaryId("inbox"),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    /**
+     * 子通知被处理（标读成功）：取消该通知并同步频道摘要——
+     * 计数减少，清空则撤销摘要（已读/清除同步）。
+     */
+    fun onChildHandled(context: Context, channel: String, notificationId: Int) {
+        runCatching { NotificationManagerCompat.from(context).cancel(notificationId) }
+        syncSummary(context, channel, excludeId = notificationId)
+    }
+
+    /** 退出登录/清空：撤销全部通知（含各频道摘要）并重置统计。 */
+    fun clearAll(context: Context) {
+        runCatching { NotificationManagerCompat.from(context).cancelAll() }
     }
 
     private fun build(context: Context, payload: PushPayload, notificationId: Int): android.app.Notification {
@@ -85,7 +148,7 @@ object NotificationHelper {
         val messageId = payload.messageId
         if (messageId != null && isValidMessageId(messageId)) {
             builder.setContentIntent(tapIntent(context, messageId, notificationId))
-            builder.addAction(markReadAction(context, messageId, notificationId))
+            builder.addAction(markReadAction(context, messageId, notificationId, payload.channel))
         }
         return builder.build()
     }
@@ -105,10 +168,11 @@ object NotificationHelper {
     }
 
     /** “标为已读”操作 → 非导出 [MarkReadReceiver]；失败时保留通知。 */
-    private fun markReadAction(context: Context, messageId: String, notificationId: Int): NotificationCompat.Action {
+    private fun markReadAction(context: Context, messageId: String, notificationId: Int, channel: String): NotificationCompat.Action {
         val intent = Intent(context, MarkReadReceiver::class.java).apply {
             putExtra(MarkReadReceiver.EXTRA_MESSAGE_ID, messageId)
             putExtra(MarkReadReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(MarkReadReceiver.EXTRA_CHANNEL, channel)
         }
         val pending = PendingIntent.getBroadcast(
             context,

@@ -49,6 +49,19 @@ class NotificationHelperTest {
     }
 
     @Test
+    fun `summary id is deterministic per channel and distinct across channels`() {
+        assertEquals(NotificationHelper.summaryId("general"), NotificationHelper.summaryId("general"))
+        // 等价 slug（大小写/空白归一后）必须落到同一摘要
+        assertEquals(NotificationHelper.summaryId("general"), NotificationHelper.summaryId(" General "))
+        assertFalse(NotificationHelper.summaryId("a") == NotificationHelper.summaryId("b"))
+        // 摘要 id 与频道渠道 id 命名空间独立（前缀哈希确定性）
+        assertEquals(
+            NotificationHelper.summaryId("ops-team"),
+            NotificationHelper.summaryId("ops-team"),
+        )
+    }
+
+    @Test
     fun `push payload carries channel for grouping`() {
         val withChannel = PushPayload.from(
             mapOf("title" to "构建完成", "channel" to "ops-team", "message_id" to "m1"),

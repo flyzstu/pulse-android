@@ -80,9 +80,20 @@ class RealtimeClient(
     private var heartbeatJob: Job? = null
     private val attempt = AtomicInteger(0)
 
+    /** 会话纪元：每次开新会话/断开递增，用于丢弃旧会话的迟到回调。 */
+    private val sessionEpoch = AtomicInteger(0)
+
     /** 已观测到的最高事件序列；跨线程（transport 回调线程）读写。 */
     @Volatile
     private var lastSequence: Long? = null
+
+    /** 游标所属的服务器地址：切换服务器即作废旧游标（防跨服务器复用）。 */
+    @Volatile
+    private var cursorBaseUrl: String? = null
+
+    /** 本会话内已按该游标做过 resync 重试；同游标二次 resync 视为死循环。 */
+    @Volatile
+    private var resyncRetriedAt: Long? = null
 
     /** 前台连接；会话存活期间重复调用不建立第二条连接。 */
     fun connect() {
@@ -90,14 +101,26 @@ class RealtimeClient(
         sessionJob = scope.launch { runLoop() }
     }
 
-    /** 断开并停止重连；保留 lastSequence 供下次连接补同步。 */
+    /** 后台断开并停止重连；保留 lastSequence，回前台重连时继续补同步。 */
     fun disconnect() {
+        sessionEpoch.incrementAndGet() // 隔离旧会话的迟到回调
         sessionJob?.cancel()
         sessionJob = null
         heartbeatJob?.cancel()
         heartbeatJob = null
         attempt.set(0)
         _status.value = RealtimeStatus.IDLE
+    }
+
+    /**
+     * 退出登录/切换账号：断开并**清空游标进度**。跨会话、跨服务器不得
+     * 复用旧 lastSequence（PulseApp 单例必须显式 reset）。
+     */
+    fun reset() {
+        disconnect()
+        lastSequence = null
+        cursorBaseUrl = null
+        resyncRetriedAt = null
     }
 
     /** 测试观测：是否有存活会话任务。 */
@@ -124,8 +147,16 @@ class RealtimeClient(
     }
 
     private suspend fun runOnce() {
+        val base = baseUrl()
+        // 服务器地址变化 → 旧游标作废，不得跨服务器复用序列。
+        if (cursorBaseUrl != base) {
+            lastSequence = null
+            cursorBaseUrl = base
+        }
+        resyncRetriedAt = null
+        val epoch = sessionEpoch.incrementAndGet()
         val ticket = fetchTicket()
-        val url = buildWsUrl(baseUrl(), ticket)
+        val url = buildWsUrl(base, ticket)
             ?: throw IllegalArgumentException("服务器地址无法构造 WebSocket URL")
         val originHeader = origin()
         _status.value = RealtimeStatus.CONNECTING
@@ -133,17 +164,19 @@ class RealtimeClient(
         suspendCancellableCoroutine<Unit> { cont ->
             val listener = object : WsListener {
                 override fun onFrame(text: String) {
+                    // 纪元校验：断开/重开后旧会话的迟到帧一律丢弃。
+                    if (!cont.isActive || epoch != sessionEpoch.get()) return
                     val frame = WsFrameParser.parse(text) ?: return
                     handleFrame(frame, session)
                     _frames.tryEmit(frame)
                 }
 
                 override fun onClosed() {
-                    if (cont.isActive) cont.resume(Unit)
+                    if (cont.isActive && epoch == sessionEpoch.get()) cont.resume(Unit)
                 }
 
                 override fun onFailure(t: Throwable) {
-                    if (!cont.isActive) return
+                    if (!cont.isActive || epoch != sessionEpoch.get()) return
                     // 主动 cancel 的收尾按正常断线处理，交由退避循环重连
                     if (t is CancellationException) cont.resume(Unit)
                     else cont.resumeWithException(t)
@@ -160,8 +193,11 @@ class RealtimeClient(
             is WsFrame.Connected -> {
                 attempt.set(0)
                 _status.value = RealtimeStatus.CONNECTED
-                // 首连从服务端水位起（不回放）；重连从 lastSequence 起补同步缺口。
-                val after = lastSequence ?: frame.latestSequence
+                // 服务端水位倒退（库恢复/重建）时以水位为准；正常情况从本地
+                // 进度补同步缺口，首连则直接跟水位。
+                val latest = frame.latestSequence
+                val after = minOf(lastSequence ?: latest, latest)
+                lastSequence = after
                 session?.send(clientResumeFrame(after))
                 startHeartbeat(frame.heartbeatSeconds, session)
             }
@@ -172,8 +208,18 @@ class RealtimeClient(
             }
 
             is WsFrame.ResyncRequired -> {
-                // 游标过期：推进水位，上层收到该帧后做全量 REST 重同步。
-                lastSequence = maxOf(lastSequence ?: 0L, frame.latestSequence)
+                // 服务端发完 resync_required 后直接 return 停流
+                // （websocket.go resumeEvents），必须按其 latest_sequence
+                // 重新 client.resume 才能恢复推送；上层同时做全量 REST 重同步。
+                val latest = frame.latestSequence
+                lastSequence = latest
+                if (resyncRetriedAt == latest) {
+                    // 同一游标再次要求 resync → 潜在死循环，交由退避重连自愈。
+                    session?.cancel()
+                } else {
+                    resyncRetriedAt = latest
+                    session?.send(clientResumeFrame(latest))
+                }
             }
 
             is WsFrame.Event -> {
@@ -181,7 +227,9 @@ class RealtimeClient(
             }
 
             is WsFrame.ServerError -> {
-                if (frame.retryable) session?.cancel()
+                // invalid_sequence：游标高于当前水位（水位倒退），该 resume 之后
+                // 服务端不再推流 → 断开重连，由 Connected 的水位归一自愈。
+                if (frame.retryable || frame.code == "invalid_sequence") session?.cancel()
             }
 
             is WsFrame.Other -> Unit

@@ -52,8 +52,8 @@ fun PulseRoot(app: PulseApp) {
             onPendingConsumed = { app.pendingMessageId.value = null },
         )
     } else {
-        // 退出登录/会话失效：立即断开实时连接并停止重连。
-        LaunchedEffect(Unit) { app.realtime.disconnect() }
+        // 退出登录/会话失效：断开实时连接并清空游标进度（跨会话/服务器隔离）。
+        LaunchedEffect(Unit) { app.realtime.reset() }
         LoginScreen(
             onLogin = { app.authState.value = true },
             notice = notice,

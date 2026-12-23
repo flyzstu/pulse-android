@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import androidx.core.app.NotificationManagerCompat
 import com.fly97.pulse.android.PulseApp
 import kotlinx.coroutines.launch
 
@@ -23,6 +22,7 @@ class MarkReadReceiver : BroadcastReceiver() {
         val app = context.applicationContext as? PulseApp ?: return
         val messageId = intent.getStringExtra(EXTRA_MESSAGE_ID)
         val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, Int.MIN_VALUE)
+        val channel = intent.getStringExtra(EXTRA_CHANNEL) ?: "pulse"
         if (messageId == null || !NotificationHelper.isValidMessageId(messageId)) return
         if (notificationId == Int.MIN_VALUE) return
         if (!app.sessionStore.hasSession()) {
@@ -34,10 +34,11 @@ class MarkReadReceiver : BroadcastReceiver() {
         app.appScope.launch {
             try {
                 app.api.updateMessage(messageId, status = "read")
-                NotificationManagerCompat.from(context).cancel(notificationId)
+                // 成功：取消该子通知并同步频道摘要（计数减少/清空撤销）。
+                NotificationHelper.onChildHandled(context, channel, notificationId)
                 Log.i(TAG, "通知快捷标读成功: $messageId")
             } catch (e: Exception) {
-                // 失败保留通知，用户可重试或手动划掉。
+                // 失败保留通知（含摘要），用户可重试或手动划掉。
                 Log.w(TAG, "通知快捷标读失败，保留通知: ${e.message}")
             } finally {
                 pendingResult.finish()
@@ -48,6 +49,7 @@ class MarkReadReceiver : BroadcastReceiver() {
     companion object {
         const val EXTRA_MESSAGE_ID = "message_id"
         const val EXTRA_NOTIFICATION_ID = "notification_id"
+        const val EXTRA_CHANNEL = "channel"
         private const val TAG = "PulseNotify"
     }
 }
