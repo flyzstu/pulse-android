@@ -10,6 +10,7 @@ import com.fly97.pulse.android.PulseApp
 import com.fly97.pulse.android.data.api.PulseApi
 import com.fly97.pulse.android.data.api.PulseException
 import com.fly97.pulse.android.data.api.userMessage
+import com.fly97.pulse.android.data.cache.MessageCache
 import com.fly97.pulse.android.data.session.SessionStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +27,7 @@ data class SettingsUiState(
 class SettingsViewModel(
     private val api: PulseApi,
     private val store: SessionStore,
+    private val cache: MessageCache,
     private val authState: MutableStateFlow<Boolean>,
     private val notice: MutableStateFlow<String?>,
 ) : ViewModel() {
@@ -48,6 +50,7 @@ class SettingsViewModel(
                 }
             }
             store.clearSession()
+            runCatching { cache.clear() }
             runCatching {
                 CookieManager.getInstance().removeAllCookies(null)
                 CookieManager.getInstance().flush()
@@ -61,7 +64,7 @@ class SettingsViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as PulseApp
-                SettingsViewModel(app.api, app.sessionStore, app.authState, app.notice)
+                SettingsViewModel(app.api, app.sessionStore, app.messageCache, app.authState, app.notice)
             }
         }
     }

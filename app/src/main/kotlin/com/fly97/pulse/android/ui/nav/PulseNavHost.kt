@@ -1,6 +1,7 @@
 package com.fly97.pulse.android.ui.nav
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.navigation.NavType
@@ -30,13 +31,17 @@ object Routes {
 fun PulseRoot(app: PulseApp) {
     val loggedIn by app.authState.collectAsState()
     val notice by app.notice.collectAsState()
+    val pendingMessageId by app.pendingMessageId.collectAsState()
 
     if (loggedIn) {
         PulseNavHost(
             onSessionExpired = {
                 app.sessionStore.clearSession()
+                app.messageCache.clear()
                 app.authState.value = false
             },
+            pendingMessageId = pendingMessageId,
+            onPendingConsumed = { app.pendingMessageId.value = null },
         )
     } else {
         LoginScreen(
@@ -48,8 +53,20 @@ fun PulseRoot(app: PulseApp) {
 }
 
 @Composable
-fun PulseNavHost(onSessionExpired: () -> Unit) {
+fun PulseNavHost(
+    onSessionExpired: () -> Unit,
+    pendingMessageId: String?,
+    onPendingConsumed: () -> Unit,
+) {
     val navController = rememberNavController()
+
+    // 通知点击：登录态下自动跳转对应消息详情。
+    LaunchedEffect(pendingMessageId) {
+        val id = pendingMessageId ?: return@LaunchedEffect
+        navController.navigate(Routes.detail(id))
+        onPendingConsumed()
+    }
+
     NavHost(navController = navController, startDestination = Routes.INBOX) {
         composable(Routes.INBOX) {
             InboxScreen(

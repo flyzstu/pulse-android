@@ -10,6 +10,8 @@ import com.fly97.pulse.android.data.api.PulseApi
 import com.fly97.pulse.android.data.api.PulseException
 import com.fly97.pulse.android.data.api.PulseHttpException
 import com.fly97.pulse.android.data.api.userMessage
+import com.fly97.pulse.android.data.cache.CachedPage
+import com.fly97.pulse.android.data.cache.MessageCache
 import com.fly97.pulse.android.data.model.Message
 import com.fly97.pulse.android.data.model.Stats
 import kotlinx.coroutines.Job
@@ -35,8 +37,11 @@ data class InboxUiState(
     val notice: String? = null,
 )
 
-/** 收件箱：列表、筛选、搜索、游标分页、统计与全部已读。 */
-class InboxViewModel(private val api: PulseApi) : ViewModel() {
+/** 收件箱：列表、筛选、搜索、游标分页、统计、全部已读与离线缓存回退。 */
+class InboxViewModel(
+    private val api: PulseApi,
+    private val cache: MessageCache,
+) : ViewModel() {
 
     private val _state = MutableStateFlow(InboxUiState())
     val state: StateFlow<InboxUiState> = _state.asStateFlow()
@@ -62,9 +67,10 @@ class InboxViewModel(private val api: PulseApi) : ViewModel() {
                     query = query,
                 )
                 cursor = page.nextCursor
+                val merged = if (reset) page.messages else _state.value.messages + page.messages
                 _state.update {
                     it.copy(
-                        messages = if (reset) page.messages else it.messages + page.messages,
+                        messages = merged,
                         hasMore = page.hasMore,
                         loading = false,
                         refreshing = false,
@@ -72,10 +78,40 @@ class InboxViewModel(private val api: PulseApi) : ViewModel() {
                         error = null,
                     )
                 }
+                runCatching {
+                    cache.savePage(
+                        status,
+                        query,
+                        CachedPage(merged, page.nextCursor, page.hasMore, System.currentTimeMillis()),
+                    )
+                }
                 if (reset) loadStats()
             } catch (e: PulseException) {
                 _state.update { it.copy(loading = false, refreshing = false, loadingMore = false) }
-                handleError(e)
+                if (e is PulseHttpException && e.status == 401) {
+                    handleError(e)
+                } else if (reset) {
+                    // 网络不可用时回退到本地缓存，保证列表可用。
+                    val cached = runCatching { cache.loadPage(status, query) }.getOrNull()
+                        ?.takeIf { it.messages.isNotEmpty() }
+                    if (cached != null) {
+                        cursor = null
+                        val cachedStats = runCatching { cache.loadStats() }.getOrNull()
+                        _state.update {
+                            it.copy(
+                                messages = cached.messages,
+                                hasMore = false,
+                                error = null,
+                                stats = cachedStats?.stats ?: it.stats,
+                                notice = "网络不可用，已显示本地缓存消息",
+                            )
+                        }
+                    } else {
+                        handleError(e)
+                    }
+                } else {
+                    handleError(e)
+                }
             }
         }
     }
@@ -130,6 +166,7 @@ class InboxViewModel(private val api: PulseApi) : ViewModel() {
             try {
                 val stats = api.fetchStats()
                 _state.update { it.copy(stats = stats) }
+                runCatching { cache.saveStats(stats) }
             } catch (e: PulseException) {
                 // 统计失败不阻塞列表；只有 401 视为会话失效。
                 if (e is PulseHttpException && e.status == 401) handleError(e)
@@ -149,7 +186,7 @@ class InboxViewModel(private val api: PulseApi) : ViewModel() {
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as PulseApp
-                InboxViewModel(app.api)
+                InboxViewModel(app.api, app.messageCache)
             }
         }
     }
