@@ -8,6 +8,7 @@ import com.fly97.pulse.android.data.model.Message
 import com.fly97.pulse.android.data.model.MessageEnvelope
 import com.fly97.pulse.android.data.model.MessageListEnvelope
 import com.fly97.pulse.android.data.model.MessagePage
+import com.fly97.pulse.android.data.model.SessionEnvelope
 import com.fly97.pulse.android.data.model.Stats
 import com.fly97.pulse.android.data.model.StatsEnvelope
 import com.fly97.pulse.android.data.model.UpdateMessageRequest
@@ -42,12 +43,19 @@ class PulseHttpException(
     val requestId: String?,
 ) : PulseException(serverMessage)
 
+/** 服务端返回了无法解析的响应（如 200 + HTML），不是合法 JSON 契约。 */
+class PulseProtocolException(message: String, cause: Throwable? = null) :
+    PulseException(message, cause)
+
 /** 把异常转成面向用户的中文提示。 */
 fun PulseException.userMessage(): String = when (this) {
     is PulseNetworkException ->
         "无法连接服务器，请检查网络与服务器地址"
+    is PulseProtocolException -> message ?: "服务端响应异常（非 JSON）"
     is PulseHttpException -> when {
         status == 401 || code == "unauthorized" -> "登录已失效，请重新登录"
+        code == "redirect_blocked" ->
+            "服务器返回重定向，已拒绝（防止会话跨域发送）"
         code == "csrf_failed" ->
             "请求被服务器拒绝（CSRF/Origin 校验失败），请确认服务器地址与实际访问地址一致"
         code == "invalid_transition" -> "当前消息状态不允许该操作"
@@ -122,6 +130,9 @@ class PulseApi(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        // 禁用重定向跟随：3xx 直接拒绝，防止会话 Cookie 随重定向跨域发送。
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private fun apiHttpUrl(path: String): HttpUrl =
@@ -133,9 +144,13 @@ class PulseApi(
         url: HttpUrl,
         body: String? = null,
         requireAuth: Boolean = true,
+        /** 显式令牌：验证通过前不落盘的令牌用它发起请求，不经过存储。 */
+        sessionToken: String? = null,
     ): Request {
         val builder = Request.Builder().url(url).header("Accept", "application/json")
-        val creds = credentials()
+        val creds = sessionToken?.let {
+            Credentials(sessionToken = it, csrfToken = deriveCsrfToken(it), origin = originOf(baseUrl()))
+        } ?: credentials()
         when {
             creds == null && requireAuth ->
                 throw PulseHttpException(401, "unauthorized", "未登录", null)
@@ -175,8 +190,15 @@ class PulseApi(
         }
         response.use {
             val text = it.body?.string().orEmpty()
+            if (it.code in 300..399) {
+                throw PulseHttpException(it.code, "redirect_blocked", "服务器返回重定向，已阻止", null)
+            }
             if (!it.isSuccessful) throw httpException(it.code, text)
-            return decode(text)
+            return try {
+                decode(text)
+            } catch (e: Exception) {
+                throw PulseProtocolException("服务端响应无法解析（不是合法的 Pulse JSON 接口）", e)
+            }
         }
     }
 
@@ -191,23 +213,44 @@ class PulseApi(
 
     /**
      * GET /api/v1/session — 真实会话校验。
-     * 200 → 有效；401 → 无效（返回 false）；其余错误抛出。
+     * 必须解析响应 JSON 且 data.authenticated=true 才算通过；
+     * 200 + HTML 等非 JSON 响应抛 PulseProtocolException，绝不视为已登录；
+     * 3xx 重定向拒绝（客户端已禁用跟随）；401 → false。
+     *
+     * @param sessionToken 未持久化前的令牌，显式传入直接使用（验证通过前不写入存储）。
      */
-    suspend fun verifySession(): Boolean = withContext(Dispatchers.IO) {
-        val url = apiHttpUrl("/api/v1/session")
-        val response = try {
-            httpClient.newCall(request("GET", url)).execute()
-        } catch (e: IOException) {
-            throw PulseNetworkException(e)
-        }
-        response.use {
-            when {
-                it.isSuccessful -> true
-                it.code == 401 -> false
-                else -> throw httpException(it.code, it.body?.string().orEmpty())
+    suspend fun verifySession(sessionToken: String? = null): Boolean =
+        withContext(Dispatchers.IO) {
+            val url = apiHttpUrl("/api/v1/session")
+            val response = try {
+                httpClient.newCall(
+                    request("GET", url, requireAuth = false, sessionToken = sessionToken),
+                ).execute()
+            } catch (e: IOException) {
+                throw PulseNetworkException(e)
+            }
+            response.use {
+                when {
+                    it.code in 300..399 ->
+                        throw PulseHttpException(it.code, "redirect_blocked", "服务器返回重定向，已阻止", null)
+                    it.code == 401 -> false
+                    !it.isSuccessful ->
+                        throw httpException(it.code, it.body?.string().orEmpty())
+                    else -> {
+                        val text = it.body?.string().orEmpty()
+                        val envelope = try {
+                            json.decodeFromString<SessionEnvelope>(text)
+                        } catch (e: Exception) {
+                            throw PulseProtocolException(
+                                "会话校验响应不是有效 JSON，服务器地址可能不指向 Pulse 服务",
+                                e,
+                            )
+                        }
+                        envelope.data.authenticated
+                    }
+                }
             }
         }
-    }
 
     /**
      * GET /api/v1/messages — 游标分页。

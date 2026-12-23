@@ -2,6 +2,7 @@ package com.fly97.pulse.android.data.api
 
 import com.fly97.pulse.android.ui.viewmodels.LoginViewModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,5 +75,35 @@ class SessionAuthTest {
         assertNull(LoginViewModel.normalizeServerUrl(""))
         assertNull(LoginViewModel.normalizeServerUrl("   "))
         assertNull(LoginViewModel.normalizeServerUrl("https://"))
+    }
+
+    @Test
+    fun `sameOrigin accepts only exact scheme host and effective port`() {
+        val base = "https://pulse.example.com"
+        // 同源：路径、尾斜杠、主机大小写、缺省端口归一均可
+        assertTrue(LoginViewModel.sameOrigin("https://pulse.example.com/", base))
+        assertTrue(LoginViewModel.sameOrigin("https://PULSE.example.com/api/v1/callback", base))
+        assertTrue(LoginViewModel.sameOrigin("https://pulse.example.com:443/x", base))
+        // http 缺省端口归一
+        assertTrue(LoginViewModel.sameOrigin("http://10.0.0.2:80/", "http://10.0.0.2"))
+        // 协议与显式端口必须一致
+        assertFalse(LoginViewModel.sameOrigin("http://pulse.example.com/", base))
+        assertFalse(LoginViewModel.sameOrigin("https://pulse.example.com:8443/", base))
+    }
+
+    @Test
+    fun `sameOrigin rejects prefix userinfo and lookalike hosts`() {
+        val base = "https://pulse.example.com"
+        // startsWith 会放行、严格同源必须拒绝的地址
+        assertFalse(LoginViewModel.sameOrigin("https://pulse.example.com.evil.com/", base))
+        assertFalse(LoginViewModel.sameOrigin("https://pulse.example.com@evil.com/", base))
+        assertFalse(LoginViewModel.sameOrigin("https://pulse.example.com.evil.com@evil.com/", base))
+        assertFalse(LoginViewModel.sameOrigin("https://evil.com/https://pulse.example.com", base))
+        assertFalse(LoginViewModel.sameOrigin("https://pulse.example.comX/", base))
+        // 非 http(s) 与非法输入
+        assertFalse(LoginViewModel.sameOrigin("ftp://pulse.example.com", base))
+        assertFalse(LoginViewModel.sameOrigin("", base))
+        assertFalse(LoginViewModel.sameOrigin("not a url", base))
+        assertFalse(LoginViewModel.sameOrigin("javascript:alert(1)", base))
     }
 }

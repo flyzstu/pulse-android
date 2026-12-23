@@ -21,9 +21,9 @@ data class AuthInfo(val mode: String, val login_url: String = "")
 @Serializable
 data class AuthInfoEnvelope(val data: AuthInfo)
 
-/** GET /api/v1/session */
+/** GET /api/v1/session — 必须解析 data.authenticated 才算有效会话。 */
 @Serializable
-data class SessionInfo(val authenticated: Boolean, val mode: String? = null)
+data class SessionInfo(val authenticated: Boolean = false, val mode: String? = null)
 
 @Serializable
 data class SessionEnvelope(val data: SessionInfo)

@@ -256,4 +256,86 @@ class PulseApiTest {
             assertEquals("unauthorized", e.code)
         }
     }
+
+    @Test
+    fun `redirects are rejected and never followed`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(302).addHeader("Location", "$baseUrl/api/v1/messages"),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"data":[]}"""))
+        try {
+            api.fetchMessages()
+            fail("3xx 应抛出 PulseHttpException")
+        } catch (e: PulseHttpException) {
+            assertEquals(302, e.status)
+            assertEquals("redirect_blocked", e.code)
+        }
+        assertEquals("禁用跟随：不应发出第二次请求", 1, server.requestCount)
+    }
+
+    @Test
+    fun `verifySession rejects redirect`() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(301).addHeader("Location", "https://evil.example/"),
+        )
+        try {
+            api.verifySession()
+            fail("会话校验不应跟随重定向")
+        } catch (e: PulseHttpException) {
+            assertEquals("redirect_blocked", e.code)
+        }
+    }
+
+    @Test
+    fun `verifySession rejects 200 HTML`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/html")
+                .setBody("<html><body>login page</body></html>"),
+        )
+        try {
+            api.verifySession()
+            fail("200 HTML 不应视为已登录")
+        } catch (e: PulseProtocolException) {
+            assertTrue(e.message!!.contains("JSON"))
+        }
+    }
+
+    @Test
+    fun `verifySession requires data authenticated true`() = runBlocking {
+        enqueue("""{"data":{"authenticated":false,"mode":"single"}}""")
+        assertFalse("authenticated=false 应返回 false", api.verifySession())
+        enqueue("""{"data":{"mode":"single"}}""")
+        assertFalse("缺少 authenticated 字段应按 false 处理", api.verifySession())
+        enqueue("""{"data":{"authenticated":true,"mode":"single"}}""")
+        assertTrue(api.verifySession())
+    }
+
+    @Test
+    fun `verifySession with explicit token works without stored session`() = runBlocking {
+        enqueue("""{"data":{"authenticated":true,"mode":"single"}}""")
+        assertTrue(anonymousApi().verifySession("raw_pending_token"))
+        val req = server.takeRequest()
+        assertEquals(
+            "pulse_session=raw_pending_token; pulse_csrf=${PulseApi.deriveCsrfToken("raw_pending_token")}",
+            req.getHeader("Cookie"),
+        )
+    }
+
+    @Test
+    fun `messages 200 HTML raises protocol error`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/html")
+                .setBody("<html>oops</html>"),
+        )
+        try {
+            api.fetchMessages()
+            fail("200 HTML 应抛出 PulseProtocolException")
+        } catch (e: PulseProtocolException) {
+            assertTrue(e.message!!.contains("JSON"))
+        }
+    }
 }

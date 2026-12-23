@@ -135,11 +135,11 @@ class LoginViewModel(
         _state.update { it.copy(step = LoginStep.OIDC, error = null) }
     }
 
-    /** WebView 页面落地回调：在配置的服务器来源上捕获会话 Cookie。 */
+    /** WebView 页面落地回调：仅在与服务器严格同源（scheme+host+有效端口）的页面捕获会话 Cookie。 */
     fun onWebViewLanded(url: String, cookies: String?) {
         if (_state.value.step != LoginStep.WEBVIEW) return
         val server = store.serverUrl
-        if (server.isEmpty() || !url.startsWith(server)) return
+        if (server.isEmpty() || !sameOrigin(url, server)) return
         val token = PulseApi.sessionTokenFromCookies(cookies) ?: return
         finishLogin(token, LoginStep.WEBVIEW)
     }
@@ -186,22 +186,26 @@ class LoginViewModel(
     private fun finishLogin(token: String, returnStep: LoginStep) {
         _state.update { it.copy(step = LoginStep.BUSY, busyLabel = "正在验证会话…", error = null) }
         viewModelScope.launch {
-            store.saveSessionToken(token)
+            // 验证通过前不持久化令牌：token 显式传给 verifySession，不经过存储。
             try {
-                if (api.verifySession()) {
+                if (api.verifySession(token)) {
+                    store.saveSessionToken(token)
                     _state.update { it.copy(authenticated = true, hasStoredSession = true) }
                     authState.value = true
                 } else {
-                    store.clearSession()
                     _state.update {
-                        it.copy(step = returnStep, hasStoredSession = false, error = "服务器未确认该会话，请重试")
+                        it.copy(
+                            step = failureStep(returnStep),
+                            hasStoredSession = store.hasSession(),
+                            error = "服务器未确认该会话，请重试",
+                        )
                     }
                 }
             } catch (e: PulseException) {
-                // 网络抖动不清除刚获得的令牌，允许重试验证。
+                // 令牌未落盘，无需清理；回到可重试/可取消的步骤并展示原因。
                 _state.update {
                     it.copy(
-                        step = LoginStep.URL,
+                        step = failureStep(returnStep),
                         hasStoredSession = store.hasSession(),
                         error = e.userMessage(),
                     )
@@ -210,12 +214,46 @@ class LoginViewModel(
         }
     }
 
+    /** 校验失败后的落点：WebView 内失败回到 OIDC 提示页（可重开或取消），令牌模式留在输入页。 */
+    private fun failureStep(returnStep: LoginStep): LoginStep =
+        if (returnStep == LoginStep.WEBVIEW) LoginStep.OIDC else returnStep
+
     companion object {
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as PulseApp
                 LoginViewModel(app.api, app.sessionStore, app.authState)
             }
+        }
+
+        /**
+         * 严格同源判定：scheme、host、有效端口（缺省端口按协议补齐）全部一致。
+         * 拒绝 startsWith 类前缀绕过（https://x.com.evil.com、https://x.com@evil.com 等）。
+         */
+        fun sameOrigin(url: String, base: String): Boolean {
+            val a = parseHttpOrigin(url) ?: return false
+            val b = parseHttpOrigin(base) ?: return false
+            if (!a.first.equals(b.first, ignoreCase = true)) return false
+            if (!a.second.equals(b.second, ignoreCase = true)) return false
+            return a.third == b.third
+        }
+
+        /** 解析为 (scheme, host, 有效端口)；非 http(s) 或无法解析返回 null。 */
+        private fun parseHttpOrigin(url: String): Triple<String, String, Int>? {
+            val uri = try {
+                URI(url)
+            } catch (e: Exception) {
+                return null
+            }
+            val scheme = uri.scheme?.lowercase() ?: return null
+            if (scheme != "http" && scheme != "https") return null
+            val host = uri.host ?: return null
+            if (host.isEmpty()) return null
+            val port = when (uri.port) {
+                -1 -> if (scheme == "https") 443 else 80
+                else -> uri.port
+            }
+            return Triple(scheme, host, port)
         }
 
         /** 规范化服务器地址：补 https://、去尾斜杠；拒绝内嵌凭证、查询与片段。 */

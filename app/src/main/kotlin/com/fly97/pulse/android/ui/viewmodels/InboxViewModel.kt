@@ -60,6 +60,8 @@ class InboxViewModel(
             }
             val status = _state.value.filter.takeIf { it != "all" }
             val query = _state.value.query.trim().takeIf { it.isNotEmpty() }
+            // 请求发起时捕获隔离域；完成写缓存前若域已变化（切换/401/退出）则拒绝回写。
+            val scope = cache.scope
             try {
                 val page = api.fetchMessages(
                     status = status,
@@ -80,6 +82,7 @@ class InboxViewModel(
                 }
                 runCatching {
                     cache.savePage(
+                        scope,
                         status,
                         query,
                         CachedPage(merged, page.nextCursor, page.hasMore, System.currentTimeMillis()),
@@ -163,10 +166,11 @@ class InboxViewModel(
 
     private fun loadStats() {
         viewModelScope.launch {
+            val scope = cache.scope
             try {
                 val stats = api.fetchStats()
                 _state.update { it.copy(stats = stats) }
-                runCatching { cache.saveStats(stats) }
+                runCatching { cache.saveStats(scope, stats) }
             } catch (e: PulseException) {
                 // 统计失败不阻塞列表；只有 401 视为会话失效。
                 if (e is PulseHttpException && e.status == 401) handleError(e)

@@ -12,7 +12,7 @@ Pulse 消息中心的原生 Android 客户端（Kotlin + Jetpack Compose + Mater
 - **消息详情**：打开即自动标已读（可改回）、手动已读/未读、归档/取消归档、删除（二次确认）、原始 payload 展示
 - **设置**：查看/修改服务器地址、退出登录（服务端撤销 + 本地清理）
 - **错误处理**：401/403 会话失效自动回到登录页；`csrf_failed` 明确提示；网络错误与服务端错误中文映射；带 `request_id` 便于排查
-- **本地缓存**：最近浏览的列表页与统计缓存在本地，网络不可用时回退展示；退出登录/会话失效时清除
+- **本地缓存**：最近浏览的列表页与统计缓存在本地，网络不可用时回退展示；缓存键按 **服务器地址 + 会话令牌摘要** 隔离，切换服务/用户读不到旧域数据；写入前校验请求发起时捕获的隔离域，域已变化（切换/401/退出）则拒绝在途请求回写；退出登录、401 失效均清除缓存与 WebView Cookie
 - **推送（可选 Firebase）**：见下文"推送通知"
 
 ## 构建
@@ -48,7 +48,9 @@ Pulse 消息中心的原生 Android 客户端（Kotlin + Jetpack Compose + Mater
 - 无任何硬编码凭证；服务器地址、令牌均由用户输入或登录流程获得
 - 默认 OkHttp TLS 校验，**不提供**禁用证书校验的开关（仅 Android 模拟器调试时允许显式输入 `http://` 地址，release 构建强制 HTTPS）
 - 不嵌入任何管理员密钥
-- 会话令牌存应用私有 `SharedPreferences`，CSRF 令牌按服务端 `X-Csrf-Token-Derivation`（HMAC-SHA256）派生，不落盘；退出登录清除令牌、Cookie 与本地缓存
+- 会话令牌存应用私有 `SharedPreferences`；CSRF 令牌按服务端派生规则 `sha256("pulse-csrf:" + token)` 现算，不落盘；退出登录清除令牌、Cookie 与本地缓存
+- API 客户端**禁用重定向跟随**：3xx 一律拒绝（`redirect_blocked`），防止会话 Cookie 随重定向跨域发送；会话校验必须解析出 `data.authenticated=true` 才算通过，200 HTML 等非 JSON 响应一律拒绝（`PulseProtocolException`）
+- WebView 登录落地页按 **严格同源**（scheme + host + 有效端口，缺省端口归一）判定，拒绝 `startsWith` 类前缀/`userinfo`/仿冒域名绕过；令牌在 `verifySession` 通过前**不持久化**，失败与取消均回到可重试步骤且不落盘
 
 ## 项目结构
 
@@ -68,7 +70,7 @@ app/src/main/kotlin/com/fly97/pulse/android/
 
 ## 测试
 
-`./gradlew testDebugUnitTest` 覆盖：接口契约（MockWebServer：路径、方法、Cookie/CSRF 头、Origin、body）、会话派生与 URL 规范化、错误文案映射、缓存序列化往返、FCM 载荷解析。共 39 个用例。
+`./gradlew testDebugUnitTest` 覆盖：接口契约（MockWebServer：路径、方法、Cookie/CSRF 头、Origin、body、**重定向拒绝且不跟随**、**会话 `data.authenticated` 严格解析与 200 HTML 拒绝**）、会话派生、URL 规范化与 **严格同源判定**（前缀/userinfo/仿冒域名）、错误文案映射、**缓存序列化与作用域隔离/在途回写拒绝**、FCM 载荷解析。共 51 个用例。
 
 ## 已知限制
 

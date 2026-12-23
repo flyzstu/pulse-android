@@ -48,6 +48,20 @@ class SessionStore(context: Context) {
         prefs.edit().putString(KEY_TOKEN, token).apply()
     }
 
+    /**
+     * 本地缓存隔离域：服务器地址 + 会话令牌 SHA-256 摘要（不落原文）。
+     * 切换服务器或用户（令牌变化）即得到新域，旧域缓存自然不可读。
+     */
+    fun cacheScope(): String {
+        val url = serverUrl
+        val token = sessionToken
+        if (token.isNullOrEmpty()) return "$url|anon"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(token.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return "$url|$digest"
+    }
+
     /** 仅清除本地会话（保留服务器地址）。 */
     fun clearSession() {
         prefs.edit().remove(KEY_TOKEN).apply()

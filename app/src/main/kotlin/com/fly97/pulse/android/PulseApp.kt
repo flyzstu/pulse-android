@@ -28,7 +28,9 @@ class PulseApp : Application() {
     override fun onCreate() {
         super.onCreate()
         sessionStore = SessionStore(this)
-        messageCache = MessageCache(getSharedPreferences(MessageCache.PREFS_NAME, MODE_PRIVATE))
+        messageCache = MessageCache(getSharedPreferences(MessageCache.PREFS_NAME, MODE_PRIVATE)) {
+            sessionStore.cacheScope()
+        }
         api = PulseApi(
             baseUrl = { sessionStore.serverUrl },
             credentials = { sessionStore.credentials() },
