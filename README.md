@@ -88,12 +88,14 @@ app/src/main/kotlin/com/fly97/pulse/android/
 | 触发 | 任务 | secrets |
 | --- | --- | --- |
 | 分支 push / PR | `test`：`testDebugUnitTest` + `assembleDebug` | **不引用任何 secrets** |
-| tag push `v*.*.*` | `test` → `release`（`needs` 串联） | 仅 `release` 任务注入发布密钥 |
+| tag push `v*.*.*` | `test` → `release`（`needs` 串联） | 仅 `release` 任务的**必要步骤**注入发布密钥 |
 
 - 普通分支/PR 的 job 从不读取发布密钥；发布仅在 `push` 到 `refs/tags/v*` 时由 job `if` 放行；
+- **仓库侧需保护 `v*` 标签**（Gitea 标签保护/仅维护者可推送 tag）：workflow 的 `if` 只是第二道闸，谁能推 `v*` 谁就能触发发布，标签保护才把发布权限真正收口到受信任账号；
+- 签名/Firebase secrets 为**步骤级 env**（不设 job 级 env）：`BASE64` 只进解密步骤、口令/别名只进构建步骤、`FIREBASE_*` 只进配置步骤，签名校验/打包/上传步骤看不到任何签名密钥；
 - `release` 首步校验 tag 必须为 `vX.Y.Z` 语义化格式，且与 `app/build.gradle.kts` 的 `versionName` 一致，不一致**拒绝发布**（先 bump versionName 再打 tag）。
 
-### 仓库 secrets（只在 release 任务引用）
+### 仓库 secrets（只在 release 任务的必要步骤级 env 引用）
 
 | secret | 必填 | 说明 |
 | --- | --- | --- |
@@ -107,7 +109,7 @@ app/src/main/kotlin/com/fly97/pulse/android/
 
 ### 签名校验与产物
 
-- `apksigner verify --print-certs`：未签名/损坏直接失败；证书含 `Android Debug` 直接失败（**禁止 debug 冒充 release**）；`verify -v` 必须 `Verifies` 且 `v2 scheme: true`（minSdk 26 设备安装依赖 v2；AGP 8 对 minSdk≥24 不产出 v1，故不强制 v1）；
+- `apksigner verify --print-certs`：未签名/损坏直接失败；证书含 `Android Debug` 直接失败（**禁止 debug 冒充 release**）；签名者只断言存在 `Signer #1 certificate DN:` 行，**不假设 DN 以 `CN=` 开头**（真实 DN 可能以 O=/C= 起始）；`verify -v` 必须 `Verifies` 且按 SDK 35.0.0 实测完整行固定匹配 `Verified using v2 scheme (APK Signature Scheme v2): true`（minSdk 26 设备安装依赖 v2；AGP 8 对 minSdk≥24 不产出 v1，故不强制 v1）；
 - 产物：`pulse-android-vX.Y.Z.apk` + `pulse-android-vX.Y.Z.apk.sha256` + `BUILD_INFO.txt`（版本、tag、签名结论、`fcm=` 能力），幂等上传 Gitea Release（同名资产先删后传，重跑一致）。
 
 ### 产物能力（Firebase 可选，BUILD_INFO 记录）
