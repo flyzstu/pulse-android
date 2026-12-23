@@ -144,9 +144,6 @@ jobs:
             fi
           }
           require ANDROID_KEYSTORE_BASE64
-          require ANDROID_KEYSTORE_PASSWORD
-          require ANDROID_KEY_ALIAS
-          require ANDROID_KEY_PASSWORD
           KS="$RUNNER_TEMP/release.jks"
           if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS" || [[ ! -s "$KS" ]]; then
             echo "::error::ANDROID_KEYSTORE_BASE64 解码失败或为空"
