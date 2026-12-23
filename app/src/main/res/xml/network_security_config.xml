@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 默认禁止明文 HTTP；debug 构建通过 src/debug/res 覆盖，允许本地开发服务器。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>
