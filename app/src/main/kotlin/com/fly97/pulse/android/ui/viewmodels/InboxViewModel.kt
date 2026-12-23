@@ -14,6 +14,8 @@ import com.fly97.pulse.android.data.cache.CachedPage
 import com.fly97.pulse.android.data.cache.MessageCache
 import com.fly97.pulse.android.data.model.Message
 import com.fly97.pulse.android.data.model.Stats
+import com.fly97.pulse.android.data.realtime.RealtimeClient
+import com.fly97.pulse.android.data.realtime.WsFrame
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,10 +39,11 @@ data class InboxUiState(
     val notice: String? = null,
 )
 
-/** 收件箱：列表、筛选、搜索、游标分页、统计、全部已读与离线缓存回退。 */
+/** 收件箱：列表、筛选、搜索、游标分页、统计、全部已读、离线缓存回退与实时刷新。 */
 class InboxViewModel(
     private val api: PulseApi,
     private val cache: MessageCache,
+    private val realtime: RealtimeClient,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(InboxUiState())
@@ -48,6 +51,35 @@ class InboxViewModel(
 
     private var cursor: String? = null
     private var searchJob: Job? = null
+    private var liveRefreshJob: Job? = null
+
+    init {
+        // 实时事件 → 合并去抖后整表刷新（含统计与缓存回写）。
+        viewModelScope.launch {
+            realtime.frames.collect { frame ->
+                when (frame) {
+                    is WsFrame.Event -> if (frame.type.startsWith("message.")) scheduleLiveRefresh()
+                    is WsFrame.ResyncRequired -> scheduleLiveRefresh()
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    /** 进入前台：建立实时连接（客户端内部幂等，防重复连接）。 */
+    fun onForeground() = realtime.connect()
+
+    /** 离开前台/退出登录：断开连接并停止重连。 */
+    fun onBackground() = realtime.disconnect()
+
+    /** 连续事件 300ms 尾随去抖，只保留最后一次刷新。 */
+    private fun scheduleLiveRefresh() {
+        liveRefreshJob?.cancel()
+        liveRefreshJob = viewModelScope.launch {
+            delay(300)
+            load(reset = true)
+        }
+    }
 
     fun load(reset: Boolean = true) {
         viewModelScope.launch {
@@ -190,7 +222,7 @@ class InboxViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as PulseApp
-                InboxViewModel(app.api, app.messageCache)
+                InboxViewModel(app.api, app.messageCache, app.realtime)
             }
         }
     }

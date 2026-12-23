@@ -383,6 +383,30 @@ class PulseApiTest {
     }
 
     @Test
+    fun `wsTicket posts with session csrf origin and parses`() = runBlocking {
+        enqueue("""{"data":{"ticket":"wst_abc123","expires_at":"2026-12-24T00:01:00Z"}}""")
+        val ticket = api.wsTicket()
+        assertEquals("wst_abc123", ticket.ticket)
+
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/ws-ticket", req.path)
+        assertEquals("pulse_session=$token; pulse_csrf=$csrf", req.getHeader("Cookie"))
+        assertEquals(csrf, req.getHeader("X-CSRF-Token"))
+        assertEquals(PulseApi.originOf(baseUrl), req.getHeader("Origin"))
+    }
+
+    @Test
+    fun `wsTicket fails fast without session`() {
+        try {
+            runBlocking { anonymousApi().wsTicket() }
+            fail("未登录获取票据应抛出 PulseHttpException")
+        } catch (e: PulseHttpException) {
+            assertEquals(401, e.status)
+        }
+    }
+
+    @Test
     fun `device endpoints fail fast without session`() {
         try {
             runBlocking { anonymousApi().registerDevice("inst-12345678", "android", "Pulse Android", "tok-abcdef123456") }

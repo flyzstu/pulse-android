@@ -14,6 +14,8 @@ Pulse 消息中心的原生 Android 客户端（Kotlin + Jetpack Compose + Mater
 - **错误处理**：401/403 会话失效自动回到登录页；`csrf_failed` 明确提示；网络错误与服务端错误中文映射；带 `request_id` 便于排查
 - **本地缓存**：最近浏览的列表页与统计缓存在本地，网络不可用时回退展示；缓存键按 **服务器地址 + 会话令牌摘要** 隔离，切换服务/用户读不到旧域数据；写入前校验请求发起时捕获的隔离域，域已变化（切换/401/退出）则拒绝在途请求回写；退出登录、401 失效均清除缓存与 WebView Cookie
 - **推送（可选 Firebase）**：见下文"推送通知"
+- **实时刷新（WebSocket）**：前台收件箱连接服务端 `/api/v1/ws`，`message.*` 事件 300ms 去抖后自动刷新列表与统计；断线按指数退避（1s→30s，±20% 抖动）自动重连，重连用 `client.resume{after_sequence}` 补同步缺口，游标过期则全量重拉；离开前台/退出登录立即断开并停止重连
+- **通知按频道分组 + 快捷标读**：每条通知归入其 Pulse 频道的系统通知分组（独立通知渠道），附"标为已读"操作（成功才取消通知，失败保留）；点击本体进入消息详情
 
 ## 构建
 
@@ -75,10 +77,26 @@ app/src/main/kotlin/com/fly97/pulse/android/
 
 ## 测试
 
-`./gradlew testDebugUnitTest` 覆盖：接口契约（MockWebServer：路径、方法、Cookie/CSRF 头、Origin、body、**重定向拒绝且不跟随**、**会话 `data.authenticated` 严格解析与 200 HTML 拒绝**）、会话派生、URL 规范化与 **严格同源判定**（前缀/userinfo/仿冒域名）、错误文案映射、**缓存序列化与作用域隔离/在途回写拒绝**、FCM 载荷解析。共 51 个用例。
+`./gradlew testDebugUnitTest` 覆盖：接口契约（MockWebServer：路径、方法、Cookie/CSRF 头、Origin、body、**重定向拒绝且不跟随**、**会话 `data.authenticated` 严格解析与 200 HTML 拒绝**、**ws-ticket 票据接口**）、会话派生、URL 规范化与 **严格同源判定**（前缀/userinfo/仿冒域名）、错误文案映射、**缓存序列化与作用域隔离/在途回写拒绝**、FCM 载荷解析（含频道字段）、**WS 帧解析与同源 URL 构造（凭证不落 URL）**、**RealtimeClient 状态机（连接去退避时序、断开停连、retryable 错误中止、lastSequence 补同步、resync 推进水位）**、**退避曲线（指数/封顶/抖动界）**、**通知渠道与分组标识归一、消息 id UUID 校验（防伪造 extra）**。共 75 个用例。
+
+## 实时 WebSocket（对照 ../pulse websocket-v1 契约）
+
+- **握手**：`POST /api/v1/ws-ticket`（会话 + CSRF）取一次性票据 → `GET /api/v1/ws?ticket=`；**只携带票据与 `Origin` 头，不带会话 Cookie**，URL 仅由配置的服务器地址同源派生（https→wss），凭证不落 URL、不跨域
+- **单连接**：`RealtimeClient.connect()` 在会话存活期间幂等，重复调用/多处触发不会建立第二条连接
+- **回放与补同步**：首连 `client.resume` 从服务端水位起；断线重连从本地 `lastSequence` 起回放缺口；`server.resync_required` 推进水位并触发全量刷新
+- **心跳**：按 `server.connected.heartbeat_interval_seconds` 发 `client.ping`（随会话取消）
+- **生命周期**：收件箱 ON_START 连接 / ON_STOP 断开，`onDispose` 兜底；退出登录在顶层再断一次
+- **事件合并**：`message.*` 事件 300ms 尾随去抖，只保留最后一次整表刷新（含统计与缓存回写）
+
+## 通知（按频道分组与标为已读）
+
+- 每个 Pulse 频道对应一个系统通知渠道（`pulse_<slug>`，自动创建）并 `setGroup` 归组；slug 归一化为 `[a-z0-9_-]`
+- "标为已读"操作投递给 **非导出** 的 `MarkReadReceiver`（`android:exported=false`，外部应用无法触发）；入口校验消息 id 必须是合法 UUID + 登录态，消息归属由服务端按会话裁定；**调用失败保留原通知**，成功才取消
+- 点通知本体进入对应消息详情（immutable PendingIntent，显式组件）
 
 ## 已知限制
 
-- 未接入服务端 SSE 实时流（`GET /api/v1/stream`），消息到达靠手动下拉刷新
 - 离线缓存只保存最近一次各筛选条件下的首页
-- FCM 端到端依赖服务端接入（见上文）
+- FCM 端到端仍需真实 Firebase 联调（见上文"服务端配套与联调状态"）
+- 实时刷新覆盖前台收件箱；后台/详情页依赖 FCM 推送（未配置 Firebase 时无后台通知）
+- WebSocket 与实时事件无独立 UI 状态指示（连接状态仅内部状态机，退避静默重试）

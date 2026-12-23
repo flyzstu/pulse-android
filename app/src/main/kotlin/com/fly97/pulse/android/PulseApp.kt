@@ -6,7 +6,11 @@ import com.fly97.pulse.android.data.cache.MessageCache
 import com.fly97.pulse.android.data.device.DeviceRegistrar
 import com.fly97.pulse.android.data.device.DeviceStore
 import com.fly97.pulse.android.data.push.PushManager
+import com.fly97.pulse.android.data.realtime.RealtimeClient
 import com.fly97.pulse.android.data.session.SessionStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** 应用级依赖容器与登录态。 */
@@ -30,6 +34,19 @@ class PulseApp : Application() {
 
     /** 通知点击携带的消息 id，主界面导航消费后清空。 */
     val pendingMessageId = MutableStateFlow<String?>(null)
+
+    /** 应用级后台作用域（通知标读等一次性任务）。 */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** 实时 WebSocket：前台收件箱连接，退出登录/离开前台断开。 */
+    val realtime: RealtimeClient by lazy {
+        RealtimeClient(
+            baseUrl = { sessionStore.serverUrl },
+            origin = { runCatching { PulseApi.originOf(sessionStore.serverUrl) }.getOrDefault("") },
+            fetchTicket = { api.wsTicket().ticket },
+            scope = appScope,
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()

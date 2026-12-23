@@ -125,3 +125,10 @@ data class FcmUnregisterEnvelope(val data: FcmUnregisterResult)
 
 @Serializable
 data class FcmUnregisterResult(val id: String, val fcm_enabled: Boolean = false)
+
+/** POST /api/v1/ws-ticket — 一次性 WebSocket 票据（TTL 60s，用后作废）。 */
+@Serializable
+data class WsTicket(val ticket: String, val expires_at: String = "")
+
+@Serializable
+data class WsTicketEnvelope(val data: WsTicket)

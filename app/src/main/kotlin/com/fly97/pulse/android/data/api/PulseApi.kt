@@ -15,6 +15,8 @@ import com.fly97.pulse.android.data.model.SessionEnvelope
 import com.fly97.pulse.android.data.model.Stats
 import com.fly97.pulse.android.data.model.StatsEnvelope
 import com.fly97.pulse.android.data.model.UpdateMessageRequest
+import com.fly97.pulse.android.data.model.WsTicket
+import com.fly97.pulse.android.data.model.WsTicketEnvelope
 import java.io.IOException
 import java.net.URI
 import java.security.MessageDigest
@@ -361,6 +363,16 @@ class PulseApi(
         )
         execute(request("POST", apiHttpUrl("/api/v1/devices"), body)) {
             json.decodeFromString<DeviceEnvelope>(it).data
+        }
+    }
+
+    /**
+     * POST /api/v1/ws-ticket — 一次性 WebSocket 票据（TTL 60s）。
+     * 会话 + CSRF；WS 握手只携带票据与 Origin，不带会话 Cookie。
+     */
+    suspend fun wsTicket(): WsTicket = withContext(Dispatchers.IO) {
+        execute(request("POST", apiHttpUrl("/api/v1/ws-ticket"), "{}")) {
+            json.decodeFromString<WsTicketEnvelope>(it).data
         }
     }
 

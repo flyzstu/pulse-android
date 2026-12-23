@@ -35,6 +35,12 @@
             </intent-filter>
         </service>
 
+        <!-- 通知“标为已读”快捷操作：非导出，外部应用无法触发；
+             入口校验 UUID/登录态，调用失败保留原通知。 -->
+        <receiver
+            android:name=".data.push.MarkReadReceiver"
+            android:exported="false" />
+
         <!-- 移除自动初始化：由 PushManager 在确认 google-services.json 存在后手动初始化，
              避免缺配置时 Firebase 自动初始化导致启动异常。 -->
         <provider
