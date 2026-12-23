@@ -41,8 +41,10 @@ class SettingsViewModel(
         if (_state.value.loggingOut) return
         _state.update { it.copy(loggingOut = true) }
         viewModelScope.launch {
-            // 退出解绑：会话仍有效时先注销服务端 FCM 令牌（失败不阻断退出）。
+            // 退出解绑：会话仍有效时先注销服务端 FCM 令牌（失败不阻断退出），
+            // 并清理本机已展示的通知——退出后不再显示推送。
             deviceRegistrar.unregisterOnLogout()
+            deviceRegistrar.clearShownNotifications()
             var failure: String? = null
             try {
                 api.logout()

@@ -26,6 +26,13 @@ import kotlinx.coroutines.launch
 class PulseFcmService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
+        // 退出登录后不再展示推送：令牌已服务端解绑，这里再兜底一次
+        // （进程残留、解绑前在途的消息一律丢弃）。
+        val app = applicationContext as? PulseApp
+        if (app == null || !app.sessionStore.hasSession()) {
+            Log.i(TAG, "未登录状态收到推送，忽略（退出后不再展示）")
+            return
+        }
         val payload = PushPayload.from(message.data) ?: return
         showNotification(payload)
     }
