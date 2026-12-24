@@ -158,15 +158,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # GITHUB_ENV 只对后续步骤生效，本步骤必须用 shell 变量。
           if [[ -n "${FIREBASE_GOOGLE_SERVICES_JSON:-}" ]]; then
             printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON" > app/google-services.json
-            echo "FCM_CAPABILITY=fcm-enabled" >> "$GITHUB_ENV"
-            echo "FCM_NOTE=Firebase 已配置：具备 FCM 推送接收、设备注册与点击详情能力（端到端投递取决于服务端 FCM 配置）" >> "$GITHUB_ENV"
+            FCM_CAPABILITY=fcm-enabled
+            FCM_NOTE="Firebase 已配置：具备 FCM 推送接收、设备注册与点击详情能力（端到端投递取决于服务端 FCM 配置）"
           else
             rm -f app/google-services.json
-            echo "FCM_CAPABILITY=fcm-disabled" >> "$GITHUB_ENV"
-            echo "FCM_NOTE=未配置 google-services.json：无 FCM 推送接收，登录/收件箱/实时/本地缓存等其余功能完整" >> "$GITHUB_ENV"
+            FCM_CAPABILITY=fcm-disabled
+            FCM_NOTE="未配置 google-services.json：无 FCM 推送接收，登录/收件箱/实时/本地缓存等其余功能完整"
           fi
+          printf 'FCM_CAPABILITY=%s\nFCM_NOTE=%s\n' "$FCM_CAPABILITY" "$FCM_NOTE" >> "$GITHUB_ENV"
           echo "产物能力：$FCM_CAPABILITY"
 
       - name: Unit tests and signed release build
