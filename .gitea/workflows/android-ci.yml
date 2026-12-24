@@ -36,6 +36,19 @@ jobs:
           java-version: "17"
           cache: gradle
 
+      - name: Cache Android SDK
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/android-sdk/cmdline-tools
+            ~/android-sdk/platforms
+            ~/android-sdk/build-tools
+            ~/android-sdk/platform-tools
+            ~/android-sdk/licenses
+          key: android-sdk-${{ runner.os }}-${{ hashFiles('app/build.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            android-sdk-${{ runner.os }}-
+
       - name: Bootstrap Android SDK
         shell: bash
         run: |
@@ -84,6 +97,19 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: gradle
+
+      - name: Cache Android SDK
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/android-sdk/cmdline-tools
+            ~/android-sdk/platforms
+            ~/android-sdk/build-tools
+            ~/android-sdk/platform-tools
+            ~/android-sdk/licenses
+          key: android-sdk-${{ runner.os }}-${{ hashFiles('app/build.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            android-sdk-${{ runner.os }}-
 
       - name: Bootstrap Android SDK
         shell: bash
