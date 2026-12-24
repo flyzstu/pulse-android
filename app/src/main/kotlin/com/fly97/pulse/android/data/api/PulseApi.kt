@@ -5,6 +5,8 @@ import com.fly97.pulse.android.data.model.AuthInfoEnvelope
 import com.fly97.pulse.android.data.model.DeviceEnvelope
 import com.fly97.pulse.android.data.model.DeviceRecord
 import com.fly97.pulse.android.data.model.ErrorEnvelope
+import com.fly97.pulse.android.data.model.HandoffEnvelope
+import com.fly97.pulse.android.data.model.HandoffRequest
 import com.fly97.pulse.android.data.model.MarkAllReadEnvelope
 import com.fly97.pulse.android.data.model.Message
 import com.fly97.pulse.android.data.model.MessageEnvelope
@@ -116,15 +118,6 @@ class PulseApi(
             return "$scheme://$authority"
         }
 
-        /** 从 Cookie 头字符串中提取 pulse_session 值（WebView 登录后回调用）。 */
-        fun sessionTokenFromCookies(cookieHeader: String?): String? {
-            if (cookieHeader.isNullOrBlank()) return null
-            return cookieHeader.split(';')
-                .map { it.trim() }
-                .firstOrNull { it.startsWith("$SESSION_COOKIE=") }
-                ?.substringAfter('=')
-                ?.takeIf { it.isNotEmpty() }
-        }
     }
 
     private val json = Json {
@@ -213,6 +206,17 @@ class PulseApi(
         // /auth/info 是公开端点，未登录时也必须可读，否则无法引导首次登录。
         execute(request("GET", url, requireAuth = false)) {
             json.decodeFromString<AuthInfoEnvelope>(it).data
+        }
+    }
+
+    /**
+     * POST /api/v1/auth/handoff — 一次性回跳码兑换会话令牌（无需会话）。
+     * 浏览器登录完成后服务端把码经 pulse://auth/callback 送回应用，这里换成 sess_ 令牌。
+     */
+    suspend fun exchangeHandoff(code: String): String = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(HandoffRequest(code = code))
+        execute(request("POST", apiHttpUrl("/api/v1/auth/handoff"), body, requireAuth = false)) {
+            json.decodeFromString<HandoffEnvelope>(it).data.session
         }
     }
 

@@ -7,12 +7,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.fly97.pulse.android.ui.nav.PulseRoot
 import com.fly97.pulse.android.ui.theme.PulseTheme
+import com.fly97.pulse.android.ui.viewmodels.LoginViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         consumeMessageIntent(intent)
+        consumeHandoffIntent(intent)
         setContent {
             PulseTheme {
                 PulseRoot(app = application as PulseApp)
@@ -23,6 +25,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         consumeMessageIntent(intent)
+        consumeHandoffIntent(intent)
+    }
+
+    /** 系统浏览器 SSO 回跳：pulse://auth/callback?code=... 交给登录页兑换会话令牌。 */
+    private fun consumeHandoffIntent(intent: Intent?) {
+        val code = LoginViewModel.codeFromHandoffUri(intent?.data?.toString()) ?: return
+        (application as PulseApp).pendingHandoffCode.value = code
     }
 
     /** 通知点击进入：把消息 id 交给顶层导航，登录后自动跳转详情。 */

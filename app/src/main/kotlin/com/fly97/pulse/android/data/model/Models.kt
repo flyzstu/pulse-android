@@ -21,6 +21,16 @@ data class AuthInfo(val mode: String, val login_url: String = "")
 @Serializable
 data class AuthInfoEnvelope(val data: AuthInfo)
 
+/** POST /api/v1/auth/handoff — 浏览器内 SSO 完成后，用一次性回跳码兑换会话令牌。 */
+@Serializable
+data class HandoffData(val session: String)
+
+@Serializable
+data class HandoffEnvelope(val data: HandoffData)
+
+@Serializable
+data class HandoffRequest(val code: String)
+
 /** GET /api/v1/session — 必须解析 data.authenticated 才算有效会话。 */
 @Serializable
 data class SessionInfo(val authenticated: Boolean = false, val mode: String? = null)

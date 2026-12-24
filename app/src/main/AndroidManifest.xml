@@ -24,6 +24,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- 浏览器内 SSO 完成后回跳：pulse://auth/callback?code=... -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pulse" android:host="auth" android:path="/callback" />
+            </intent-filter>
         </activity>
 
         <!-- FCM 消息接收；未配置 Firebase 时该服务不会被触发。 -->

@@ -2,7 +2,6 @@ package com.fly97.pulse.android.data.api
 
 import com.fly97.pulse.android.ui.viewmodels.LoginViewModel
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,24 +42,31 @@ class SessionAuthTest {
     }
 
     @Test
-    fun `session token extracted from cookie header`() {
+    fun `oidc start url requests a mobile handoff code`() {
         assertEquals(
-            "abc123",
-            PulseApi.sessionTokenFromCookies("a=b; pulse_session=abc123; c=d"),
+            "https://pulse.fly97.fun:8443/api/v1/auth/login?redirect=%2Fapi%2Fv1%2Fsession&handoff=android",
+            LoginViewModel.oidcStartUrl("https://pulse.fly97.fun:8443", "/api/v1/auth/login"),
         )
-        assertEquals("only", PulseApi.sessionTokenFromCookies("pulse_session=only"))
-        assertNull(PulseApi.sessionTokenFromCookies("other=1"))
-        assertNull(PulseApi.sessionTokenFromCookies(""))
-        assertNull(PulseApi.sessionTokenFromCookies(null))
-        assertNull(PulseApi.sessionTokenFromCookies("pulse_session="))
     }
 
     @Test
-    fun `oidc start url returns to the api session route`() {
+    fun `handoff code parsed only from the pulse auth callback`() {
         assertEquals(
-            "https://pulse.fly97.fun:8443/api/v1/auth/login?redirect=%2Fapi%2Fv1%2Fsession",
-            LoginViewModel.oidcStartUrl("https://pulse.fly97.fun:8443", "/api/v1/auth/login"),
+            "mh_abc123",
+            LoginViewModel.codeFromHandoffUri("pulse://auth/callback?code=mh_abc123"),
         )
+        assertEquals(
+            "mh_x",
+            LoginViewModel.codeFromHandoffUri("pulse://auth/callback?foo=1&code=mh_x"),
+        )
+        assertNull(LoginViewModel.codeFromHandoffUri("pulse://auth/callback?code="))
+        assertNull(LoginViewModel.codeFromHandoffUri("pulse://auth/callback"))
+        assertNull(LoginViewModel.codeFromHandoffUri("pulse://other/callback?code=mh_x"))
+        assertNull(LoginViewModel.codeFromHandoffUri("pulse://auth/other?code=mh_x"))
+        assertNull(LoginViewModel.codeFromHandoffUri("https://auth/callback?code=mh_x"))
+        assertNull(LoginViewModel.codeFromHandoffUri(""))
+        assertNull(LoginViewModel.codeFromHandoffUri(null))
+        assertNull(LoginViewModel.codeFromHandoffUri("not a url"))
     }
 
     @Test
@@ -85,33 +91,4 @@ class SessionAuthTest {
         assertNull(LoginViewModel.normalizeServerUrl("https://"))
     }
 
-    @Test
-    fun `sameOrigin accepts only exact scheme host and effective port`() {
-        val base = "https://pulse.example.com"
-        // 同源：路径、尾斜杠、主机大小写、缺省端口归一均可
-        assertTrue(LoginViewModel.sameOrigin("https://pulse.example.com/", base))
-        assertTrue(LoginViewModel.sameOrigin("https://PULSE.example.com/api/v1/callback", base))
-        assertTrue(LoginViewModel.sameOrigin("https://pulse.example.com:443/x", base))
-        // http 缺省端口归一
-        assertTrue(LoginViewModel.sameOrigin("http://10.0.0.2:80/", "http://10.0.0.2"))
-        // 协议与显式端口必须一致
-        assertFalse(LoginViewModel.sameOrigin("http://pulse.example.com/", base))
-        assertFalse(LoginViewModel.sameOrigin("https://pulse.example.com:8443/", base))
-    }
-
-    @Test
-    fun `sameOrigin rejects prefix userinfo and lookalike hosts`() {
-        val base = "https://pulse.example.com"
-        // startsWith 会放行、严格同源必须拒绝的地址
-        assertFalse(LoginViewModel.sameOrigin("https://pulse.example.com.evil.com/", base))
-        assertFalse(LoginViewModel.sameOrigin("https://pulse.example.com@evil.com/", base))
-        assertFalse(LoginViewModel.sameOrigin("https://pulse.example.com.evil.com@evil.com/", base))
-        assertFalse(LoginViewModel.sameOrigin("https://evil.com/https://pulse.example.com", base))
-        assertFalse(LoginViewModel.sameOrigin("https://pulse.example.comX/", base))
-        // 非 http(s) 与非法输入
-        assertFalse(LoginViewModel.sameOrigin("ftp://pulse.example.com", base))
-        assertFalse(LoginViewModel.sameOrigin("", base))
-        assertFalse(LoginViewModel.sameOrigin("not a url", base))
-        assertFalse(LoginViewModel.sameOrigin("javascript:alert(1)", base))
-    }
 }

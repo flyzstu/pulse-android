@@ -30,8 +30,8 @@ enum class LoginStep {
     /** OIDC 模式：提示打开登录页 */
     OIDC,
 
-    /** OIDC 登录内嵌页面 */
-    WEBVIEW,
+    /** OIDC 登录：等待系统浏览器完成 SSO 并回跳 */
+    BROWSER,
 
     /** 令牌模式：粘贴会话令牌 */
     TOKEN,
@@ -42,7 +42,7 @@ data class LoginUiState(
     val busyLabel: String = "",
     val serverUrl: String = "",
     val authMode: String? = null,
-    val webviewUrl: String = "",
+    val browserUrl: String = "",
     val error: String? = null,
     val hasStoredSession: Boolean = false,
     val authenticated: Boolean = false,
@@ -51,7 +51,9 @@ data class LoginUiState(
 /**
  * 登录流程：
  * 1. 连接服务器 GET /api/v1/auth/info 判断模式（oidc / token）；
- * 2. OIDC：内置 WebView 走 /api/v1/auth/login，落地后读取 pulse_session Cookie；
+ * 2. OIDC：系统浏览器打开 /api/v1/auth/login?handoff=android，SSO 完成后服务端经
+ *    pulse://auth/callback 送回一次性回跳码，App 用 POST /api/v1/auth/handoff 换会话令牌。
+ *    （Android WebView 不支持 WebAuthn，passkey 登录只能在系统浏览器完成。）
  * 3. token：粘贴服务端 PULSE_SESSION_TOKEN（仅 OIDC 未启用时可用）；
  * 4. 任何方式拿到令牌后都用 GET /api/v1/session 真实校验，通过才进入主界面。
  */
@@ -104,7 +106,7 @@ class LoginViewModel(
                             step = LoginStep.OIDC,
                             authMode = "oidc",
                             serverUrl = url,
-                            webviewUrl = oidcStartUrl(url, info.login_url),
+                            browserUrl = oidcStartUrl(url, info.login_url),
                         )
                     }
                     else -> _state.update {
@@ -123,14 +125,27 @@ class LoginViewModel(
     }
 
     fun startOidcLogin() {
-        _state.update { it.copy(step = LoginStep.WEBVIEW, error = null) }
+        _state.update { it.copy(step = LoginStep.BROWSER, error = null) }
     }
 
-    /** 主框架加载失败时回到提示页，避免空白 WebView 看起来像卡死。 */
-    fun onWebViewFailed(message: String) {
-        if (_state.value.step != LoginStep.WEBVIEW) return
-        _state.update {
-            it.copy(step = LoginStep.OIDC, error = message.ifBlank { "登录页面加载失败" })
+    /** 浏览器完成 SSO 后经 pulse://auth/callback 送回一次性回跳码；在服务端换会话令牌。 */
+    fun onHandoffCode(code: String) {
+        val clean = code.trim()
+        if (clean.isEmpty() || _state.value.authenticated) return
+        _state.update { it.copy(step = LoginStep.BUSY, busyLabel = "正在完成登录…", error = null) }
+        viewModelScope.launch {
+            try {
+                val token = api.exchangeHandoff(clean)
+                finishLogin(token, LoginStep.BROWSER)
+            } catch (e: PulseException) {
+                _state.update {
+                    it.copy(
+                        step = LoginStep.OIDC,
+                        hasStoredSession = store.hasSession(),
+                        error = e.userMessage(),
+                    )
+                }
+            }
         }
     }
 
@@ -142,15 +157,6 @@ class LoginViewModel(
 
     fun backToOidcStep() {
         _state.update { it.copy(step = LoginStep.OIDC, error = null) }
-    }
-
-    /** WebView 页面落地回调：仅在与服务器严格同源（scheme+host+有效端口）的页面捕获会话 Cookie。 */
-    fun onWebViewLanded(url: String, cookies: String?) {
-        if (_state.value.step != LoginStep.WEBVIEW) return
-        val server = store.serverUrl
-        if (server.isEmpty() || !sameOrigin(url, server)) return
-        val token = PulseApi.sessionTokenFromCookies(cookies) ?: return
-        finishLogin(token, LoginStep.WEBVIEW)
     }
 
     /** 令牌模式登录。 */
@@ -223,9 +229,9 @@ class LoginViewModel(
         }
     }
 
-    /** 校验失败后的落点：WebView 内失败回到 OIDC 提示页（可重开或取消），令牌模式留在输入页。 */
+    /** 校验失败后的落点：OIDC 失败回到提示页（可重开或取消），令牌模式留在输入页。 */
     private fun failureStep(returnStep: LoginStep): LoginStep =
-        if (returnStep == LoginStep.WEBVIEW) LoginStep.OIDC else returnStep
+        if (returnStep == LoginStep.BROWSER) LoginStep.OIDC else returnStep
 
     companion object {
         val Factory: ViewModelProvider.Factory = viewModelFactory {
@@ -236,43 +242,33 @@ class LoginViewModel(
         }
 
         /**
-         * 登录完成后落到 /api/v1/session，而不是站点根路径。
-         * 根路径在边缘被 SSO 拦截，WebView 会被重新甩去登录页，应用永远读不到会话 Cookie。
+         * OIDC 登录入口：带 handoff=android，服务端回调时不设浏览器 Cookie，
+         * 而是把一次性回跳码经 pulse://auth/callback 送回 App。
+         * redirect 仍指向 /api/v1/session（非 handoff 场景的兜底）。
          */
         fun oidcStartUrl(serverUrl: String, loginPath: String): String {
             val path = if (loginPath.startsWith("/")) loginPath else "/$loginPath"
             val redirect = URLEncoder.encode("/api/v1/session", Charsets.UTF_8)
-            return "$serverUrl$path?redirect=$redirect"
+            return "$serverUrl$path?redirect=$redirect&handoff=android"
         }
 
-        /**
-         * 严格同源判定：scheme、host、有效端口（缺省端口按协议补齐）全部一致。
-         * 拒绝 startsWith 类前缀绕过（https://x.com.evil.com、https://x.com@evil.com 等）。
-         */
-        fun sameOrigin(url: String, base: String): Boolean {
-            val a = parseHttpOrigin(url) ?: return false
-            val b = parseHttpOrigin(base) ?: return false
-            if (!a.first.equals(b.first, ignoreCase = true)) return false
-            if (!a.second.equals(b.second, ignoreCase = true)) return false
-            return a.third == b.third
-        }
-
-        /** 解析为 (scheme, host, 有效端口)；非 http(s) 或无法解析返回 null。 */
-        private fun parseHttpOrigin(url: String): Triple<String, String, Int>? {
-            val uri = try {
-                URI(url)
+        /** 从 pulse://auth/callback?code=... 解析一次性回跳码；格式不符返回 null。 */
+        fun codeFromHandoffUri(uri: String?): String? {
+            if (uri.isNullOrBlank()) return null
+            val parsed = try {
+                URI(uri)
             } catch (e: Exception) {
                 return null
             }
-            val scheme = uri.scheme?.lowercase() ?: return null
-            if (scheme != "http" && scheme != "https") return null
-            val host = uri.host ?: return null
-            if (host.isEmpty()) return null
-            val port = when (uri.port) {
-                -1 -> if (scheme == "https") 443 else 80
-                else -> uri.port
-            }
-            return Triple(scheme, host, port)
+            if (!"pulse".equals(parsed.scheme, ignoreCase = true)) return null
+            if (!"auth".equals(parsed.host, ignoreCase = true)) return null
+            if (parsed.path != "/callback") return null
+            val query = parsed.rawQuery ?: return null
+            return query.split('&')
+                .map { it.split('=', limit = 2) }
+                .firstOrNull { it.size == 2 && it[0] == "code" }
+                ?.get(1)
+                ?.takeIf { it.isNotEmpty() }
         }
 
         /** 规范化服务器地址：补 https://、去尾斜杠；拒绝内嵌凭证、查询与片段。 */

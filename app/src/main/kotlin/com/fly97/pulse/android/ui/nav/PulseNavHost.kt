@@ -41,11 +41,6 @@ fun PulseRoot(app: PulseApp) {
             onSessionExpired = {
                 app.sessionStore.clearSession()
                 app.messageCache.clear()
-                // 401 失效同样清理 WebView 会话 Cookie，避免残留登录态。
-                runCatching {
-                    android.webkit.CookieManager.getInstance().removeAllCookies(null)
-                    android.webkit.CookieManager.getInstance().flush()
-                }
                 app.authState.value = false
             },
             pendingMessageId = pendingMessageId,

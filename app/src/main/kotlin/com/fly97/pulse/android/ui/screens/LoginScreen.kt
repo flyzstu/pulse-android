@@ -1,11 +1,5 @@
 package com.fly97.pulse.android.ui.screens
 
-import android.graphics.Bitmap
-import android.webkit.CookieManager
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -29,19 +23,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.fly97.pulse.android.PulseApp
 import com.fly97.pulse.android.ui.viewmodels.LoginStep
 import com.fly97.pulse.android.ui.viewmodels.LoginViewModel
 
@@ -57,6 +51,18 @@ fun LoginScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val app = LocalContext.current.applicationContext as PulseApp
+    val uriHandler = LocalUriHandler.current
+
+    // 系统浏览器完成 SSO 后经 pulse://auth/callback 回跳；一次性码交给 ViewModel 换会话令牌。
+    LaunchedEffect(Unit) {
+        app.pendingHandoffCode.collect { code ->
+            if (code != null) {
+                app.pendingHandoffCode.value = null
+                viewModel.onHandoffCode(code)
+            }
+        }
+    }
 
     LaunchedEffect(state.authenticated) {
         if (state.authenticated) onLogin()
@@ -71,53 +77,46 @@ fun LoginScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        // WebView 必须吃到有限高度。放进 verticalScroll 后最大高度是无限的，
-        // weight/fillMaxSize 会在点击「打开登录页面」时把主线程卡死在这一页。
-        if (state.step == LoginStep.WEBVIEW) {
-            OidcWebViewContent(
-                startUrl = state.webviewUrl,
-                onLanded = viewModel::onWebViewLanded,
-                onError = viewModel::onWebViewFailed,
-                onBack = viewModel::backToOidcStep,
-                modifier = Modifier
-                    .padding(padding)
-                    .fillMaxSize(),
-            )
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(horizontal = 24.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                when (state.step) {
-                    LoginStep.BUSY -> BusyContent(state.busyLabel)
-                    LoginStep.URL -> UrlContent(
-                        serverUrl = state.serverUrl,
-                        error = state.error,
-                        hasStoredSession = state.hasStoredSession,
-                        onUrlChange = viewModel::onServerUrlChange,
-                        onConnect = viewModel::connect,
-                        onRetrySession = viewModel::retryStoredSession,
-                    )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 24.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            when (state.step) {
+                LoginStep.BUSY -> BusyContent(state.busyLabel)
+                LoginStep.URL -> UrlContent(
+                    serverUrl = state.serverUrl,
+                    error = state.error,
+                    hasStoredSession = state.hasStoredSession,
+                    onUrlChange = viewModel::onServerUrlChange,
+                    onConnect = viewModel::connect,
+                    onRetrySession = viewModel::retryStoredSession,
+                )
 
-                    LoginStep.OIDC -> OidcOfferContent(
-                        error = state.error,
-                        onOpenLogin = viewModel::startOidcLogin,
-                        onBack = viewModel::backToUrlStep,
-                    )
+                LoginStep.OIDC -> OidcOfferContent(
+                    error = state.error,
+                    onOpenLogin = {
+                        viewModel.startOidcLogin()
+                        uriHandler.openUri(state.browserUrl)
+                    },
+                    onBack = viewModel::backToUrlStep,
+                )
 
-                    LoginStep.TOKEN -> TokenContent(
-                        error = state.error,
-                        onLogin = viewModel::loginWithToken,
-                        onBack = viewModel::backToUrlStep,
-                    )
+                LoginStep.BROWSER -> BrowserWaitContent(
+                    error = state.error,
+                    onReopen = { uriHandler.openUri(state.browserUrl) },
+                    onBack = viewModel::backToOidcStep,
+                )
 
-                    LoginStep.WEBVIEW -> Unit
-                }
+                LoginStep.TOKEN -> TokenContent(
+                    error = state.error,
+                    onLogin = viewModel::loginWithToken,
+                    onBack = viewModel::backToUrlStep,
+                )
             }
         }
     }
@@ -177,7 +176,7 @@ private fun OidcOfferContent(
     Text(text = "OIDC 登录", style = MaterialTheme.typography.headlineSmall)
     Spacer(Modifier.height(12.dp))
     Text(
-        text = "该服务器启用了单点登录。点击下方按钮，在登录页面中完成身份验证后会自动返回应用。",
+        text = "该服务器启用了单点登录。点击下方按钮会在系统浏览器中打开登录页面，完成验证（passkey / 安全密钥）后会自动返回应用。",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -188,6 +187,34 @@ private fun OidcOfferContent(
     Spacer(Modifier.height(24.dp))
     Button(onClick = onOpenLogin, modifier = Modifier.fillMaxWidth()) {
         Text("打开登录页面")
+    }
+    TextButton(onClick = onBack) {
+        Text("返回")
+    }
+}
+
+@Composable
+private fun BrowserWaitContent(
+    error: String?,
+    onReopen: () -> Unit,
+    onBack: () -> Unit,
+) {
+    Text(text = "在浏览器中完成登录", style = MaterialTheme.typography.headlineSmall)
+    Spacer(Modifier.height(12.dp))
+    Text(
+        text = "系统浏览器已打开登录页面。完成验证后会自动回到应用；若浏览器提示「打开 Pulse」，请选择允许。",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (error != null) {
+        Spacer(Modifier.height(12.dp))
+        Text(text = error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    }
+    Spacer(Modifier.height(24.dp))
+    CircularProgressIndicator(modifier = Modifier.size(48.dp))
+    Spacer(Modifier.height(16.dp))
+    Button(onClick = onReopen, modifier = Modifier.fillMaxWidth()) {
+        Text("重新打开浏览器")
     }
     TextButton(onClick = onBack) {
         Text("返回")
@@ -228,66 +255,3 @@ private fun TokenContent(
     }
 }
 
-/**
- * OIDC 内嵌登录页：普通 WebView（不注入 JS 桥），落地到配置服务器时读取会话 Cookie。
- * WebView 实例按 startUrl 重建，避免复用旧页面。
- */
-@Composable
-private fun OidcWebViewContent(
-    startUrl: String,
-    onLanded: (String, String?) -> Unit,
-    onError: (String) -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val onLandedState = rememberUpdatedState(onLanded)
-    val onErrorState = rememberUpdatedState(onError)
-    var pageLoading by remember { mutableStateOf(true) }
-
-    Column(modifier = modifier) {
-        if (pageLoading) {
-            androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-        key(startUrl) {
-            AndroidView(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                factory = { context ->
-                    WebView(context).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        webViewClient = object : WebViewClient() {
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                pageLoading = true
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                pageLoading = false
-                                if (url != null) {
-                                    val cookies = CookieManager.getInstance().getCookie(url)
-                                    onLandedState.value(url, cookies)
-                                }
-                            }
-
-                            override fun onReceivedError(
-                                view: WebView?,
-                                request: WebResourceRequest?,
-                                error: WebResourceError?,
-                            ) {
-                                if (request?.isForMainFrame != true) return
-                                onErrorState.value(error?.description?.toString() ?: "登录页面加载失败")
-                            }
-                        }
-                        loadUrl(startUrl)
-                    }
-                },
-            )
-        }
-        TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-            Text("返回")
-        }
-    }
-}

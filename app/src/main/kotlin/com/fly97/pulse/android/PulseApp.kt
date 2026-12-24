@@ -35,6 +35,9 @@ class PulseApp : Application() {
     /** 通知点击携带的消息 id，主界面导航消费后清空。 */
     val pendingMessageId = MutableStateFlow<String?>(null)
 
+    /** 系统浏览器 SSO 回跳携带的一次性回跳码（pulse://auth/callback），登录页消费后清空。 */
+    val pendingHandoffCode = MutableStateFlow<String?>(null)
+
     /** 应用级后台作用域（通知标读等一次性任务）。 */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
