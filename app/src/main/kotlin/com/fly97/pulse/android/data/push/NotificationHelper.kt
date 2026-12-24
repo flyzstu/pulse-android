@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -60,10 +61,14 @@ object NotificationHelper {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
+            Log.i(TAG, "drop message_id=${payload.messageId}: POST_NOTIFICATIONS not granted")
             return null
         }
         val manager = NotificationManagerCompat.from(context)
-        if (!manager.areNotificationsEnabled()) return null
+        if (!manager.areNotificationsEnabled()) {
+            Log.i(TAG, "drop message_id=${payload.messageId}: notifications disabled by system")
+            return null
+        }
 
         ensureChannel(context, payload.channel)
         val notificationId = payload.messageId?.hashCode() ?: payload.hashCode()
@@ -72,9 +77,15 @@ object NotificationHelper {
             manager.notify(notificationId, notification)
             // 子通知发出后同步频道摘要（数量以系统当前活跃通知为准）。
             syncSummary(context, payload.channel)
+            Log.i(TAG, "shown message_id=${payload.messageId} channel=${payload.channel} id=$notificationId")
             notificationId
-        }.getOrNull()
+        }.getOrElse { e ->
+            Log.w(TAG, "notify failed message_id=${payload.messageId}", e)
+            null
+        }
     }
+
+    private const val TAG = "PulseNotify"
 
     /**
      * 频道分组摘要：数量从系统活跃通知实时统计（自动涵盖用户划掉的情况），

@@ -23,7 +23,12 @@ class PulseFcmService : FirebaseMessagingService() {
             Log.i(TAG, "未登录状态收到推送，忽略（退出后不再展示）")
             return
         }
-        val payload = PushPayload.from(message.data) ?: return
+        val payload = PushPayload.from(message.data)
+        if (payload == null) {
+            Log.i(TAG, "drop push: empty title/body keys=${message.data.keys}")
+            return
+        }
+        Log.i(TAG, "received message_id=${payload.messageId} channel=${payload.channel} priority=${payload.priority}")
         NotificationHelper.show(this, payload)
     }
 
