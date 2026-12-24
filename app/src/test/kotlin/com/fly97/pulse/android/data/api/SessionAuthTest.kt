@@ -56,6 +56,14 @@ class SessionAuthTest {
     }
 
     @Test
+    fun `oidc start url returns to the api session route`() {
+        assertEquals(
+            "https://pulse.fly97.fun:8443/api/v1/auth/login?redirect=%2Fapi%2Fv1%2Fsession",
+            LoginViewModel.oidcStartUrl("https://pulse.fly97.fun:8443", "/api/v1/auth/login"),
+        )
+    }
+
+    @Test
     fun `normalizeServerUrl adds https and strips trailing slash`() {
         assertEquals("https://pulse.example.com", LoginViewModel.normalizeServerUrl("pulse.example.com"))
         assertEquals("https://pulse.example.com", LoginViewModel.normalizeServerUrl(" https://pulse.example.com/ "))

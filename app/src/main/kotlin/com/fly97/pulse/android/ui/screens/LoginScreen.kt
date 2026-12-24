@@ -2,6 +2,8 @@ package com.fly97.pulse.android.ui.screens
 
 import android.graphics.Bitmap
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
@@ -69,43 +71,53 @@ fun LoginScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 24.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            when (state.step) {
-                LoginStep.BUSY -> BusyContent(state.busyLabel)
-                LoginStep.URL -> UrlContent(
-                    serverUrl = state.serverUrl,
-                    error = state.error,
-                    hasStoredSession = state.hasStoredSession,
-                    onUrlChange = viewModel::onServerUrlChange,
-                    onConnect = viewModel::connect,
-                    onRetrySession = viewModel::retryStoredSession,
-                )
+        // WebView 必须吃到有限高度。放进 verticalScroll 后最大高度是无限的，
+        // weight/fillMaxSize 会在点击「打开登录页面」时把主线程卡死在这一页。
+        if (state.step == LoginStep.WEBVIEW) {
+            OidcWebViewContent(
+                startUrl = state.webviewUrl,
+                onLanded = viewModel::onWebViewLanded,
+                onError = viewModel::onWebViewFailed,
+                onBack = viewModel::backToOidcStep,
+                modifier = Modifier
+                    .padding(padding)
+                    .fillMaxSize(),
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(horizontal = 24.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                when (state.step) {
+                    LoginStep.BUSY -> BusyContent(state.busyLabel)
+                    LoginStep.URL -> UrlContent(
+                        serverUrl = state.serverUrl,
+                        error = state.error,
+                        hasStoredSession = state.hasStoredSession,
+                        onUrlChange = viewModel::onServerUrlChange,
+                        onConnect = viewModel::connect,
+                        onRetrySession = viewModel::retryStoredSession,
+                    )
 
-                LoginStep.OIDC -> OidcOfferContent(
-                    error = state.error,
-                    onOpenLogin = viewModel::startOidcLogin,
-                    onBack = viewModel::backToUrlStep,
-                )
+                    LoginStep.OIDC -> OidcOfferContent(
+                        error = state.error,
+                        onOpenLogin = viewModel::startOidcLogin,
+                        onBack = viewModel::backToUrlStep,
+                    )
 
-                LoginStep.WEBVIEW -> OidcWebViewContent(
-                    startUrl = state.webviewUrl,
-                    onLanded = viewModel::onWebViewLanded,
-                    onBack = viewModel::backToOidcStep,
-                )
+                    LoginStep.TOKEN -> TokenContent(
+                        error = state.error,
+                        onLogin = viewModel::loginWithToken,
+                        onBack = viewModel::backToUrlStep,
+                    )
 
-                LoginStep.TOKEN -> TokenContent(
-                    error = state.error,
-                    onLogin = viewModel::loginWithToken,
-                    onBack = viewModel::backToUrlStep,
-                )
+                    LoginStep.WEBVIEW -> Unit
+                }
             }
         }
     }
@@ -224,12 +236,15 @@ private fun TokenContent(
 private fun OidcWebViewContent(
     startUrl: String,
     onLanded: (String, String?) -> Unit,
+    onError: (String) -> Unit,
     onBack: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val onLandedState = rememberUpdatedState(onLanded)
+    val onErrorState = rememberUpdatedState(onError)
     var pageLoading by remember { mutableStateOf(true) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = modifier) {
         if (pageLoading) {
             androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
@@ -255,6 +270,15 @@ private fun OidcWebViewContent(
                                     val cookies = CookieManager.getInstance().getCookie(url)
                                     onLandedState.value(url, cookies)
                                 }
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?,
+                            ) {
+                                if (request?.isForMainFrame != true) return
+                                onErrorState.value(error?.description?.toString() ?: "登录页面加载失败")
                             }
                         }
                         loadUrl(startUrl)

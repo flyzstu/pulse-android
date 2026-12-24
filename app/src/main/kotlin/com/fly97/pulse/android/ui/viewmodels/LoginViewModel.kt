@@ -13,6 +13,7 @@ import com.fly97.pulse.android.data.api.PulseHttpException
 import com.fly97.pulse.android.data.api.userMessage
 import com.fly97.pulse.android.data.session.SessionStore
 import java.net.URI
+import java.net.URLEncoder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -103,7 +104,7 @@ class LoginViewModel(
                             step = LoginStep.OIDC,
                             authMode = "oidc",
                             serverUrl = url,
-                            webviewUrl = url + info.login_url + "?redirect=%2F",
+                            webviewUrl = oidcStartUrl(url, info.login_url),
                         )
                     }
                     else -> _state.update {
@@ -123,6 +124,14 @@ class LoginViewModel(
 
     fun startOidcLogin() {
         _state.update { it.copy(step = LoginStep.WEBVIEW, error = null) }
+    }
+
+    /** 主框架加载失败时回到提示页，避免空白 WebView 看起来像卡死。 */
+    fun onWebViewFailed(message: String) {
+        if (_state.value.step != LoginStep.WEBVIEW) return
+        _state.update {
+            it.copy(step = LoginStep.OIDC, error = message.ifBlank { "登录页面加载失败" })
+        }
     }
 
     fun backToUrlStep() {
@@ -224,6 +233,16 @@ class LoginViewModel(
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as PulseApp
                 LoginViewModel(app.api, app.sessionStore, app.authState)
             }
+        }
+
+        /**
+         * 登录完成后落到 /api/v1/session，而不是站点根路径。
+         * 根路径在边缘被 SSO 拦截，WebView 会被重新甩去登录页，应用永远读不到会话 Cookie。
+         */
+        fun oidcStartUrl(serverUrl: String, loginPath: String): String {
+            val path = if (loginPath.startsWith("/")) loginPath else "/$loginPath"
+            val redirect = URLEncoder.encode("/api/v1/session", Charsets.UTF_8)
+            return "$serverUrl$path?redirect=$redirect"
         }
 
         /**
