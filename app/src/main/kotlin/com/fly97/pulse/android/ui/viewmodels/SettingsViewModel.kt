@@ -1,5 +1,6 @@
 package com.fly97.pulse.android.ui.viewmodels
 
+import android.content.Context
 import android.webkit.CookieManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -12,6 +13,7 @@ import com.fly97.pulse.android.data.api.PulseException
 import com.fly97.pulse.android.data.api.userMessage
 import com.fly97.pulse.android.data.cache.MessageCache
 import com.fly97.pulse.android.data.device.DeviceRegistrar
+import com.fly97.pulse.android.data.push.PushManager
 import com.fly97.pulse.android.data.session.SessionStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +24,8 @@ import kotlinx.coroutines.launch
 data class SettingsUiState(
     val serverUrl: String = "",
     val loggingOut: Boolean = false,
+    val pushConfigured: Boolean = false,
+    val notificationsEnabled: Boolean = false,
 )
 
 /** 设置：展示服务器地址、退出登录（撤销服务端会话 + 清理本地凭据与 WebView Cookie）。 */
@@ -32,10 +36,27 @@ class SettingsViewModel(
     private val deviceRegistrar: DeviceRegistrar,
     private val authState: MutableStateFlow<Boolean>,
     private val notice: MutableStateFlow<String?>,
+    private val appContext: Context,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(SettingsUiState(serverUrl = store.serverUrl))
+    private val _state = MutableStateFlow(
+        SettingsUiState(
+            serverUrl = store.serverUrl,
+            pushConfigured = PushManager.isConfigured(appContext),
+            notificationsEnabled = PushManager.notificationsEnabled(appContext),
+        ),
+    )
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
+
+    /** 从系统通知设置返回或权限结果回调后刷新状态。 */
+    fun refreshPushState() {
+        _state.update {
+            it.copy(
+                pushConfigured = PushManager.isConfigured(appContext),
+                notificationsEnabled = PushManager.notificationsEnabled(appContext),
+            )
+        }
+    }
 
     fun logout() {
         if (_state.value.loggingOut) return
@@ -77,6 +98,7 @@ class SettingsViewModel(
                     app.deviceRegistrar,
                     app.authState,
                     app.notice,
+                    app.applicationContext,
                 )
             }
         }

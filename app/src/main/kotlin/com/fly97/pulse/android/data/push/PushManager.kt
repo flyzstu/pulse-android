@@ -3,7 +3,9 @@ package com.fly97.pulse.android.data.push
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlin.coroutines.resume
@@ -60,4 +62,19 @@ object PushManager {
                 if (continuation.isActive) continuation.resume(null)
             }
         }
+
+    /** 系统通知开关是否打开（Android 13+ 还取决于运行时授予的通知权限）。 */
+    fun notificationsEnabled(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return manager.areNotificationsEnabled()
+    }
+
+    /** 打开本应用的系统通知设置页，供权限被永久拒绝后手动开启。 */
+    fun openNotificationSettings(context: Context): Boolean = runCatching {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }.isSuccess
 }
