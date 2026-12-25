@@ -12,9 +12,13 @@ import com.fly97.pulse.android.data.api.PulseHttpException
 import com.fly97.pulse.android.data.api.userMessage
 import com.fly97.pulse.android.data.cache.CachedPage
 import com.fly97.pulse.android.data.cache.MessageCache
+import com.fly97.pulse.android.data.model.Channel
 import com.fly97.pulse.android.data.model.Message
 import com.fly97.pulse.android.data.model.Stats
+import com.fly97.pulse.android.data.prefs.PrefsStore
+import com.fly97.pulse.android.data.prefs.ThemeMode
 import com.fly97.pulse.android.data.realtime.RealtimeClient
+import com.fly97.pulse.android.data.realtime.RealtimeStatus
 import com.fly97.pulse.android.data.realtime.WsFrame
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -29,32 +33,37 @@ data class InboxUiState(
     val refreshing: Boolean = false,
     val loadingMore: Boolean = false,
     val messages: List<Message> = emptyList(),
+    val channels: List<Channel> = emptyList(),
     val hasMore: Boolean = false,
     val stats: Stats? = null,
-    /** all | unread | read | archived */
+    /** all | unread | starred | read | archived */
     val filter: String = "all",
+    val channel: String = "all",
+    val priority: String = "all",
     val query: String = "",
     val error: String? = null,
     val expired: Boolean = false,
     val notice: String? = null,
 )
 
-/** 收件箱：列表、筛选、搜索、游标分页、统计、全部已读、离线缓存回退与实时刷新。 */
+/** 收件箱：列表、多维筛选（状态/星标/频道/优先级）、搜索、游标分页、统计、快捷操作、离线缓存与实时刷新。 */
 class InboxViewModel(
     private val api: PulseApi,
     private val cache: MessageCache,
     private val realtime: RealtimeClient,
+    private val prefsStore: PrefsStore,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(InboxUiState())
     val state: StateFlow<InboxUiState> = _state.asStateFlow()
+
+    val realtimeStatus: StateFlow<RealtimeStatus> = realtime.status
 
     private var cursor: String? = null
     private var searchJob: Job? = null
     private var liveRefreshJob: Job? = null
 
     init {
-        // 实时事件 → 合并去抖后整表刷新（含统计与缓存回写）。
         viewModelScope.launch {
             realtime.frames.collect { frame ->
                 when (frame) {
@@ -64,20 +73,35 @@ class InboxViewModel(
                 }
             }
         }
+        loadChannels()
+        syncServerTheme()
     }
 
-    /** 进入前台：建立实时连接（客户端内部幂等，防重复连接）。 */
     fun onForeground() = realtime.connect()
 
-    /** 离开前台/退出登录：断开连接并停止重连。 */
     fun onBackground() = realtime.disconnect()
 
-    /** 连续事件 300ms 尾随去抖，只保留最后一次刷新。 */
     private fun scheduleLiveRefresh() {
         liveRefreshJob?.cancel()
         liveRefreshJob = viewModelScope.launch {
             delay(300)
             load(reset = true)
+        }
+    }
+
+    private fun syncServerTheme() {
+        viewModelScope.launch {
+            runCatching { api.fetchSettings() }.getOrNull()?.let { settings ->
+                prefsStore.setTheme(ThemeMode.fromWire(settings.theme))
+            }
+        }
+    }
+
+    fun loadChannels() {
+        viewModelScope.launch {
+            runCatching { api.fetchChannels() }.getOrNull()?.let { list ->
+                _state.update { it.copy(channels = list) }
+            }
         }
     }
 
@@ -90,15 +114,22 @@ class InboxViewModel(
                     else -> it.copy(loadingMore = true)
                 }
             }
-            val status = _state.value.filter.takeIf { it != "all" }
-            val query = _state.value.query.trim().takeIf { it.isNotEmpty() }
-            // 请求发起时捕获隔离域；完成写缓存前若域已变化（切换/401/退出）则拒绝回写。
+            val s = _state.value
+            val starredOnly = s.filter == "starred"
+            val status = s.filter.takeIf { it != "all" && it != "starred" }
+            val channel = s.channel.takeIf { it != "all" }
+            val priority = s.priority.takeIf { it != "all" }
+            val query = s.query.trim().takeIf { it.isNotEmpty() }
+            val useCache = !starredOnly && channel == null && priority == null
             val scope = cache.scope
             try {
                 val page = api.fetchMessages(
                     status = status,
                     cursor = if (reset) null else cursor,
                     query = query,
+                    starred = if (starredOnly) true else null,
+                    channel = channel,
+                    priority = priority,
                 )
                 cursor = page.nextCursor
                 val merged = if (reset) page.messages else _state.value.messages + page.messages
@@ -112,21 +143,25 @@ class InboxViewModel(
                         error = null,
                     )
                 }
-                runCatching {
-                    cache.savePage(
-                        scope,
-                        status,
-                        query,
-                        CachedPage(merged, page.nextCursor, page.hasMore, System.currentTimeMillis()),
-                    )
+                if (useCache) {
+                    runCatching {
+                        cache.savePage(
+                            scope,
+                            status,
+                            query,
+                            CachedPage(merged, page.nextCursor, page.hasMore, System.currentTimeMillis()),
+                        )
+                    }
                 }
-                if (reset) loadStats()
+                if (reset) {
+                    loadStats()
+                    loadChannels()
+                }
             } catch (e: PulseException) {
                 _state.update { it.copy(loading = false, refreshing = false, loadingMore = false) }
                 if (e is PulseHttpException && e.status == 401) {
                     handleError(e)
-                } else if (reset) {
-                    // 网络不可用时回退到本地缓存，保证列表可用。
+                } else if (reset && useCache) {
                     val cached = runCatching { cache.loadPage(status, query) }.getOrNull()
                         ?.takeIf { it.messages.isNotEmpty() }
                     if (cached != null) {
@@ -165,19 +200,80 @@ class InboxViewModel(
         load(reset = true)
     }
 
+    fun setAdvancedFilters(channel: String, priority: String) {
+        val s = _state.value
+        if (s.channel == channel && s.priority == priority) return
+        _state.update { it.copy(channel = channel, priority = priority) }
+        load(reset = true)
+    }
+
+    fun applyChannelFilter(slug: String) {
+        _state.update { it.copy(channel = slug, filter = "all") }
+        load(reset = true)
+    }
+
     fun onQueryChange(query: String) {
         _state.update { it.copy(query = query) }
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
-            delay(400)
+            delay(350)
             load(reset = true)
         }
     }
 
-    fun markAllRead() {
+    fun quickToggleRead(message: Message) {
+        val nextStatus = if (message.status == "unread") "read" else "unread"
         viewModelScope.launch {
             try {
-                val updated = api.markAllRead()
+                api.updateMessage(message.id, status = nextStatus)
+                _state.update {
+                    it.copy(notice = if (nextStatus == "read") "已标为已读" else "已标为未读")
+                }
+                load(reset = true)
+            } catch (e: PulseException) {
+                handleError(e)
+            }
+        }
+    }
+
+    fun quickToggleStar(message: Message) {
+        val nextStarred = !message.starred
+        viewModelScope.launch {
+            try {
+                api.updateMessage(message.id, starred = nextStarred)
+                _state.update {
+                    it.copy(notice = if (nextStarred) "已加星标" else "已取消星标")
+                }
+                load(reset = true)
+            } catch (e: PulseException) {
+                handleError(e)
+            }
+        }
+    }
+
+    fun quickToggleArchive(message: Message) {
+        val nextStatus = if (message.status == "archived") "unread" else "archived"
+        viewModelScope.launch {
+            try {
+                api.updateMessage(message.id, status = nextStatus)
+                _state.update {
+                    it.copy(notice = if (nextStatus == "archived") "已归档" else "已恢复到收件箱")
+                }
+                load(reset = true)
+            } catch (e: PulseException) {
+                handleError(e)
+            }
+        }
+    }
+
+    fun markAllRead() {
+        val s = _state.value
+        viewModelScope.launch {
+            try {
+                val updated = api.markAllRead(
+                    channel = s.channel.takeIf { it != "all" },
+                    priority = s.priority.takeIf { it != "all" },
+                )
                 _state.update {
                     it.copy(notice = if (updated > 0) "已将 $updated 条消息标为已读" else "没有未读消息")
                 }
@@ -204,7 +300,6 @@ class InboxViewModel(
                 _state.update { it.copy(stats = stats) }
                 runCatching { cache.saveStats(scope, stats) }
             } catch (e: PulseException) {
-                // 统计失败不阻塞列表；只有 401 视为会话失效。
                 if (e is PulseHttpException && e.status == 401) handleError(e)
             }
         }
@@ -222,7 +317,7 @@ class InboxViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as PulseApp
-                InboxViewModel(app.api, app.messageCache, app.realtime)
+                InboxViewModel(app.api, app.messageCache, app.realtime, app.prefsStore)
             }
         }
     }

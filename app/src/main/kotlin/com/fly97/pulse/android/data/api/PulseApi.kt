@@ -2,21 +2,50 @@ package com.fly97.pulse.android.data.api
 
 import com.fly97.pulse.android.data.model.AuthInfo
 import com.fly97.pulse.android.data.model.AuthInfoEnvelope
+import com.fly97.pulse.android.data.model.Channel
+import com.fly97.pulse.android.data.model.ChannelDestination
+import com.fly97.pulse.android.data.model.ChannelDestinationEnvelope
+import com.fly97.pulse.android.data.model.ChannelDestinationListEnvelope
+import com.fly97.pulse.android.data.model.ChannelDetail
+import com.fly97.pulse.android.data.model.ChannelDetailEnvelope
+import com.fly97.pulse.android.data.model.ChannelListEnvelope
+import com.fly97.pulse.android.data.model.ChannelToken
+import com.fly97.pulse.android.data.model.ChannelTokenListEnvelope
+import com.fly97.pulse.android.data.model.CreateChannelDestinationRequest
+import com.fly97.pulse.android.data.model.CreateChannelRequest
+import com.fly97.pulse.android.data.model.CreateChannelTokenRequest
+import com.fly97.pulse.android.data.model.CreateReplyRequest
+import com.fly97.pulse.android.data.model.CreatedChannelToken
+import com.fly97.pulse.android.data.model.CreatedChannelTokenEnvelope
 import com.fly97.pulse.android.data.model.DeviceEnvelope
+import com.fly97.pulse.android.data.model.DeviceListEnvelope
 import com.fly97.pulse.android.data.model.DeviceRecord
 import com.fly97.pulse.android.data.model.ErrorEnvelope
 import com.fly97.pulse.android.data.model.HandoffEnvelope
 import com.fly97.pulse.android.data.model.HandoffRequest
 import com.fly97.pulse.android.data.model.MarkAllReadEnvelope
+import com.fly97.pulse.android.data.model.MarkAllReadRequest
 import com.fly97.pulse.android.data.model.Message
 import com.fly97.pulse.android.data.model.MessageEnvelope
 import com.fly97.pulse.android.data.model.MessageListEnvelope
 import com.fly97.pulse.android.data.model.MessagePage
 import com.fly97.pulse.android.data.model.RegisterDeviceRequest
+import com.fly97.pulse.android.data.model.Reply
+import com.fly97.pulse.android.data.model.ReplyEnvelope
+import com.fly97.pulse.android.data.model.ReplyListEnvelope
+import com.fly97.pulse.android.data.model.ReplyPage
+import com.fly97.pulse.android.data.model.ServerSettings
+import com.fly97.pulse.android.data.model.ServerSettingsEnvelope
 import com.fly97.pulse.android.data.model.SessionEnvelope
 import com.fly97.pulse.android.data.model.Stats
 import com.fly97.pulse.android.data.model.StatsEnvelope
+import com.fly97.pulse.android.data.model.TestActionEnvelope
+import com.fly97.pulse.android.data.model.TestActionResult
+import com.fly97.pulse.android.data.model.UpdateChannelDestinationRequest
+import com.fly97.pulse.android.data.model.UpdateChannelRequest
+import com.fly97.pulse.android.data.model.UpdateDeviceRequest
 import com.fly97.pulse.android.data.model.UpdateMessageRequest
+import com.fly97.pulse.android.data.model.UpdateSettingsRequest
 import com.fly97.pulse.android.data.model.WsTicket
 import com.fly97.pulse.android.data.model.WsTicketEnvelope
 import java.io.IOException
@@ -263,13 +292,16 @@ class PulseApi(
 
     /**
      * GET /api/v1/messages — 游标分页。
-     * 只允许契约内参数 limit/cursor/status/q，避免 400 invalid_query。
+     * 只允许契约内参数 limit/cursor/status/q/starred/channel/priority，避免 400 invalid_query。
      */
     suspend fun fetchMessages(
         status: String? = null,
         cursor: String? = null,
         query: String? = null,
         limit: Int = 30,
+        starred: Boolean? = null,
+        channel: String? = null,
+        priority: String? = null,
     ): MessagePage = withContext(Dispatchers.IO) {
         val url = apiHttpUrl("/api/v1/messages").newBuilder().apply {
             addQueryParameter("limit", limit.toString())
@@ -277,6 +309,11 @@ class PulseApi(
             status?.takeIf { it.isNotEmpty() && it != "all" }
                 ?.let { addQueryParameter("status", it) }
             query?.takeIf { it.isNotEmpty() }?.let { addQueryParameter("q", it) }
+            if (starred == true) addQueryParameter("starred", "true")
+            channel?.takeIf { it.isNotEmpty() && it != "all" }
+                ?.let { addQueryParameter("channel", it) }
+            priority?.takeIf { it.isNotEmpty() && it != "all" }
+                ?.let { addQueryParameter("priority", it) }
         }.build()
         execute(request("GET", url)) {
             val envelope = json.decodeFromString<MessageListEnvelope>(it)
@@ -325,10 +362,50 @@ class PulseApi(
     }
 
     /** POST /api/v1/messages/mark-all-read — 返回更新条数。 */
-    suspend fun markAllRead(): Int = withContext(Dispatchers.IO) {
+    suspend fun markAllRead(
+        channel: String? = null,
+        priority: String? = null,
+    ): Int = withContext(Dispatchers.IO) {
         val url = apiHttpUrl("/api/v1/messages/mark-all-read")
-        execute(request("POST", url, "{}")) {
+        val body = if (channel != null || priority != null) {
+            json.encodeToString(MarkAllReadRequest(channel = channel, priority = priority))
+        } else {
+            "{}"
+        }
+        execute(request("POST", url, body)) {
             json.decodeFromString<MarkAllReadEnvelope>(it).data.updated
+        }
+    }
+
+    /** GET /api/v1/messages/{id}/replies — 按创建时间正序游标分页。 */
+    suspend fun fetchReplies(messageId: String, cursor: String? = null): ReplyPage =
+        withContext(Dispatchers.IO) {
+            val url = apiHttpUrl("/api/v1/messages").newBuilder()
+                .addPathSegment(messageId)
+                .addPathSegment("replies")
+                .apply {
+                    cursor?.takeIf { it.isNotEmpty() }?.let { addQueryParameter("cursor", it) }
+                }
+                .build()
+            execute(request("GET", url)) {
+                val envelope = json.decodeFromString<ReplyListEnvelope>(it)
+                ReplyPage(
+                    replies = envelope.data,
+                    hasMore = envelope.meta?.has_more == true,
+                    nextCursor = envelope.meta?.next_cursor,
+                )
+            }
+        }
+
+    /** POST /api/v1/messages/{id}/replies — 发送回复（需 Origin + CSRF）。 */
+    suspend fun createReply(messageId: String, body: String): Reply = withContext(Dispatchers.IO) {
+        val url = apiHttpUrl("/api/v1/messages").newBuilder()
+            .addPathSegment(messageId)
+            .addPathSegment("replies")
+            .build()
+        val payload = json.encodeToString(CreateReplyRequest(body = body))
+        execute(request("POST", url, payload)) {
+            json.decodeFromString<ReplyEnvelope>(it).data
         }
     }
 
@@ -389,4 +466,199 @@ class PulseApi(
             .build()
         execute(request("DELETE", url)) { }
     }
+
+    /* -------------------------------- 频道 Channels -------------------------------- */
+
+    suspend fun fetchChannels(): List<Channel> = withContext(Dispatchers.IO) {
+        execute(request("GET", apiHttpUrl("/api/v1/channels"))) {
+            json.decodeFromString<ChannelListEnvelope>(it).data
+        }
+    }
+
+    suspend fun fetchChannel(channelId: String): ChannelDetail = withContext(Dispatchers.IO) {
+        val url = apiHttpUrl("/api/v1/channels").newBuilder().addPathSegment(channelId).build()
+        execute(request("GET", url)) {
+            json.decodeFromString<ChannelDetailEnvelope>(it).data
+        }
+    }
+
+    suspend fun createChannel(input: CreateChannelRequest): ChannelDetail = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(input)
+        execute(request("POST", apiHttpUrl("/api/v1/channels"), body)) {
+            json.decodeFromString<ChannelDetailEnvelope>(it).data
+        }
+    }
+
+    suspend fun updateChannel(channelId: String, input: UpdateChannelRequest): ChannelDetail =
+        withContext(Dispatchers.IO) {
+            val url = apiHttpUrl("/api/v1/channels").newBuilder().addPathSegment(channelId).build()
+            val body = json.encodeToString(input)
+            execute(request("PATCH", url, body)) {
+                json.decodeFromString<ChannelDetailEnvelope>(it).data
+            }
+        }
+
+    suspend fun deleteChannel(channelId: String): Unit = withContext(Dispatchers.IO) {
+        val url = apiHttpUrl("/api/v1/channels").newBuilder().addPathSegment(channelId).build()
+        execute(request("DELETE", url)) { }
+    }
+
+    suspend fun fetchChannelTokens(channelId: String): List<ChannelToken> = withContext(Dispatchers.IO) {
+        val url = apiHttpUrl("/api/v1/channels").newBuilder()
+            .addPathSegment(channelId)
+            .addPathSegment("tokens")
+            .build()
+        execute(request("GET", url)) {
+            json.decodeFromString<ChannelTokenListEnvelope>(it).data
+        }
+    }
+
+    suspend fun createChannelToken(
+        channelId: String,
+        label: String? = null,
+    ): CreatedChannelToken = withContext(Dispatchers.IO) {
+        val url = apiHttpUrl("/api/v1/channels").newBuilder()
+            .addPathSegment(channelId)
+            .addPathSegment("tokens")
+            .build()
+        val body = json.encodeToString(CreateChannelTokenRequest(label = label))
+        execute(request("POST", url, body)) {
+            json.decodeFromString<CreatedChannelTokenEnvelope>(it).data
+        }
+    }
+
+    suspend fun rotateChannelToken(channelId: String, tokenId: String): CreatedChannelToken =
+        withContext(Dispatchers.IO) {
+            val url = apiHttpUrl("/api/v1/channels").newBuilder()
+                .addPathSegment(channelId)
+                .addPathSegment("tokens")
+                .addPathSegment(tokenId)
+                .addPathSegment("rotate")
+                .build()
+            execute(request("POST", url, "{}")) {
+                json.decodeFromString<CreatedChannelTokenEnvelope>(it).data
+            }
+        }
+
+    suspend fun revokeChannelToken(channelId: String, tokenId: String): Unit =
+        withContext(Dispatchers.IO) {
+            val url = apiHttpUrl("/api/v1/channels").newBuilder()
+                .addPathSegment(channelId)
+                .addPathSegment("tokens")
+                .addPathSegment(tokenId)
+                .build()
+            execute(request("DELETE", url)) { }
+        }
+
+    suspend fun fetchChannelDestinations(channelId: String): List<ChannelDestination> =
+        withContext(Dispatchers.IO) {
+            val url = apiHttpUrl("/api/v1/channels").newBuilder()
+                .addPathSegment(channelId)
+                .addPathSegment("destinations")
+                .build()
+            execute(request("GET", url)) {
+                json.decodeFromString<ChannelDestinationListEnvelope>(it).data
+            }
+        }
+
+    suspend fun createChannelDestination(
+        channelId: String,
+        input: CreateChannelDestinationRequest,
+    ): ChannelDestination = withContext(Dispatchers.IO) {
+        val url = apiHttpUrl("/api/v1/channels").newBuilder()
+            .addPathSegment(channelId)
+            .addPathSegment("destinations")
+            .build()
+        val body = json.encodeToString(input)
+        execute(request("POST", url, body)) {
+            json.decodeFromString<ChannelDestinationEnvelope>(it).data
+        }
+    }
+
+    suspend fun updateChannelDestination(
+        channelId: String,
+        destinationId: String,
+        input: UpdateChannelDestinationRequest,
+    ): ChannelDestination = withContext(Dispatchers.IO) {
+        val url = apiHttpUrl("/api/v1/channels").newBuilder()
+            .addPathSegment(channelId)
+            .addPathSegment("destinations")
+            .addPathSegment(destinationId)
+            .build()
+        val body = json.encodeToString(input)
+        execute(request("PATCH", url, body)) {
+            json.decodeFromString<ChannelDestinationEnvelope>(it).data
+        }
+    }
+
+    suspend fun deleteChannelDestination(channelId: String, destinationId: String): Unit =
+        withContext(Dispatchers.IO) {
+            val url = apiHttpUrl("/api/v1/channels").newBuilder()
+                .addPathSegment(channelId)
+                .addPathSegment("destinations")
+                .addPathSegment(destinationId)
+                .build()
+            execute(request("DELETE", url)) { }
+        }
+
+    suspend fun testChannelDestination(channelId: String, destinationId: String): TestActionResult =
+        withContext(Dispatchers.IO) {
+            val url = apiHttpUrl("/api/v1/channels").newBuilder()
+                .addPathSegment(channelId)
+                .addPathSegment("destinations")
+                .addPathSegment(destinationId)
+                .addPathSegment("test")
+                .build()
+            execute(request("POST", url, "{}")) {
+                json.decodeFromString<TestActionEnvelope>(it).data
+            }
+        }
+
+    /* -------------------------------- 设备 Devices -------------------------------- */
+
+    suspend fun fetchDevices(): List<DeviceRecord> = withContext(Dispatchers.IO) {
+        execute(request("GET", apiHttpUrl("/api/v1/devices"))) {
+            json.decodeFromString<DeviceListEnvelope>(it).data
+        }
+    }
+
+    suspend fun updateDevice(deviceId: String, input: UpdateDeviceRequest): DeviceRecord =
+        withContext(Dispatchers.IO) {
+            val url = apiHttpUrl("/api/v1/devices").newBuilder().addPathSegment(deviceId).build()
+            val body = json.encodeToString(input)
+            execute(request("PATCH", url, body)) {
+                json.decodeFromString<DeviceEnvelope>(it).data
+            }
+        }
+
+    suspend fun revokeDevice(deviceId: String): Unit = withContext(Dispatchers.IO) {
+        val url = apiHttpUrl("/api/v1/devices").newBuilder().addPathSegment(deviceId).build()
+        execute(request("DELETE", url)) { }
+    }
+
+    suspend fun testDevice(deviceId: String): TestActionResult = withContext(Dispatchers.IO) {
+        val url = apiHttpUrl("/api/v1/devices").newBuilder()
+            .addPathSegment(deviceId)
+            .addPathSegment("test")
+            .build()
+        execute(request("POST", url, "{}")) {
+            json.decodeFromString<TestActionEnvelope>(it).data
+        }
+    }
+
+    /* -------------------------------- 设置 Settings -------------------------------- */
+
+    suspend fun fetchSettings(): ServerSettings = withContext(Dispatchers.IO) {
+        execute(request("GET", apiHttpUrl("/api/v1/settings"))) {
+            json.decodeFromString<ServerSettingsEnvelope>(it).data
+        }
+    }
+
+    suspend fun updateSettings(input: UpdateSettingsRequest): ServerSettings =
+        withContext(Dispatchers.IO) {
+            val body = json.encodeToString(input)
+            execute(request("PATCH", apiHttpUrl("/api/v1/settings"), body)) {
+                json.decodeFromString<ServerSettingsEnvelope>(it).data
+            }
+        }
 }

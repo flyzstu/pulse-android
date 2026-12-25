@@ -5,6 +5,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import com.fly97.pulse.android.ui.nav.PulseRoot
 import com.fly97.pulse.android.ui.theme.PulseTheme
 import com.fly97.pulse.android.ui.viewmodels.LoginViewModel
@@ -15,9 +17,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         consumeMessageIntent(intent)
         consumeHandoffIntent(intent)
+        val app = application as PulseApp
         setContent {
-            PulseTheme {
-                PulseRoot(app = application as PulseApp)
+            val prefs by app.prefsStore.state.collectAsState()
+            PulseTheme(
+                themeMode = prefs.theme,
+                accentScheme = prefs.accent,
+            ) {
+                PulseRoot(app = app)
             }
         }
     }
