@@ -54,17 +54,36 @@ jobs:
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/android-sdk}"
-          if [[ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]]; then
-            mkdir -p "$SDK_ROOT/cmdline-tools"
-            curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" \
-              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-            unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$SDK_ROOT/cmdline-tools"
-            rm -rf "$SDK_ROOT/cmdline-tools/latest"
-            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+          # Cache hit path: skip sdkmanager entirely so a flaky dl.google.com cannot fail the job.
+          missing=0
+          if [[ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" || \
+                ! -d "$SDK_ROOT/platforms/android-35" || \
+                ! -d "$SDK_ROOT/build-tools/35.0.0" || \
+                ! -d "$SDK_ROOT/build-tools/34.0.0" || \
+                ! -d "$SDK_ROOT/platform-tools" ]]; then
+            missing=1
           fi
-          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
-            "platform-tools" "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0" >/dev/null
+          if [[ "$missing" == 1 ]]; then
+            if [[ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]]; then
+              mkdir -p "$SDK_ROOT/cmdline-tools"
+              curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" \
+                https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+              unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$SDK_ROOT/cmdline-tools"
+              rm -rf "$SDK_ROOT/cmdline-tools/latest"
+              mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            fi
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            installed=0
+            for attempt in 1 2 3; do
+              if "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
+                "platform-tools" "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0" >/dev/null; then
+                installed=1
+                break
+              fi
+              sleep 5
+            done
+            [[ "$installed" == 1 ]]
+          fi
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "sdk.dir=$SDK_ROOT" > local.properties
@@ -116,17 +135,36 @@ jobs:
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/android-sdk}"
-          if [[ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]]; then
-            mkdir -p "$SDK_ROOT/cmdline-tools"
-            curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" \
-              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-            unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$SDK_ROOT/cmdline-tools"
-            rm -rf "$SDK_ROOT/cmdline-tools/latest"
-            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+          # Cache hit path: skip sdkmanager entirely so a flaky dl.google.com cannot fail the job.
+          missing=0
+          if [[ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" || \
+                ! -d "$SDK_ROOT/platforms/android-35" || \
+                ! -d "$SDK_ROOT/build-tools/35.0.0" || \
+                ! -d "$SDK_ROOT/build-tools/34.0.0" || \
+                ! -d "$SDK_ROOT/platform-tools" ]]; then
+            missing=1
           fi
-          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
-            "platform-tools" "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0" >/dev/null
+          if [[ "$missing" == 1 ]]; then
+            if [[ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]]; then
+              mkdir -p "$SDK_ROOT/cmdline-tools"
+              curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" \
+                https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+              unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$SDK_ROOT/cmdline-tools"
+              rm -rf "$SDK_ROOT/cmdline-tools/latest"
+              mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            fi
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            installed=0
+            for attempt in 1 2 3; do
+              if "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
+                "platform-tools" "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0" >/dev/null; then
+                installed=1
+                break
+              fi
+              sleep 5
+            done
+            [[ "$installed" == 1 ]]
+          fi
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "sdk.dir=$SDK_ROOT" > local.properties
