@@ -90,9 +90,14 @@ fun PulseRoot(app: PulseApp) {
     val pendingMessageId by app.pendingMessageId.collectAsState()
 
     if (loggedIn) {
-        LaunchedEffect(loggedIn) { app.deviceRegistrar.registerAfterLogin() }
+        LaunchedEffect(loggedIn) {
+            app.pushRuntimeController.syncRuntime()
+            app.deviceRegistrar.registerAfterLogin()
+        }
         PulseNavHost(
             onSessionExpired = {
+                app.pushRuntimeController.stopAll()
+                app.notificationDeduper.clear()
                 app.sessionStore.clearSession()
                 app.messageCache.clear()
                 app.authState.value = false
@@ -101,7 +106,10 @@ fun PulseRoot(app: PulseApp) {
             onPendingConsumed = { app.pendingMessageId.value = null },
         )
     } else {
-        LaunchedEffect(Unit) { app.realtime.reset() }
+        LaunchedEffect(Unit) {
+            app.pushRuntimeController.stopAll()
+            app.realtime.reset()
+        }
         LoginScreen(
             onLogin = { app.authState.value = true },
             notice = notice,

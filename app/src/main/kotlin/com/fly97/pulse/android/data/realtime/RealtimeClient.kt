@@ -1,9 +1,12 @@
 package com.fly97.pulse.android.data.realtime
 
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
@@ -18,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class RealtimeStatus { IDLE, CONNECTING, CONNECTED, BACKOFF }
 
@@ -52,12 +56,12 @@ interface WsTransport {
  * 实时 WebSocket 客户端（对照 ../pulse websocket-v1 契约）：
  *
  * - **单连接去重**：[connect] 在会话存活期间重复调用是 no-op；
- * - **一次性票据认证**：握手只带 `?ticket=` 与 `Origin`，**不带会话 Cookie**，
- *   且 URL 只由配置的服务器地址派生（同源 https→wss），杜绝跨域泄露凭证；
- * - **断线退避**：[RealtimeBackoff] 指数退避 + 抖动，连上即复位；
- * - **重连补同步**：记住 lastSequence，重连 `client.resume{after_sequence}`
- *   回放缺口；游标过期（resync_required）交由上层全量刷新；
- * - **生命周期**：[disconnect] 取消会话、心跳与重连循环（退出登录/离开前台）。
+ * - **一次性票据认证**：握手只带 `?ticket=` 与 `Origin`，**不带会话 Cookie**；
+ * - **弱网死链检测**：配置 `pongTimeoutMs > 0` 或通过 [probeHeartbeat] 探测时，
+ *   8 秒未收到 `server.pong` 立即中止会话触发重连；
+ * - **切网秒重连**：[reconnectNow] 清零退避立即重建；
+ * - **省电外部心跳**：熄屏时可切 [setExternalHeartbeatMode]`(true)`，由 AlarmManager 唤醒发一次 ping；
+ * - **重连补同步**：记住并可持久化 lastSequence，重连 `client.resume{after_sequence}` 回放缺口。
  */
 class RealtimeClient(
     private val baseUrl: () -> String,
@@ -66,6 +70,9 @@ class RealtimeClient(
     private val scope: CoroutineScope,
     private val transport: WsTransport = OkHttpWsTransport(),
     private val jitter: () -> Double = { Math.random() },
+    private val pongTimeoutMs: Long = 0L,
+    private val loadInitialSequence: () -> Long? = { null },
+    private val onSequenceAdvanced: (Long) -> Unit = {},
 ) {
     private val _status = MutableStateFlow(RealtimeStatus.IDLE)
     val status: StateFlow<RealtimeStatus> = _status.asStateFlow()
@@ -83,6 +90,21 @@ class RealtimeClient(
     /** 会话纪元：每次开新会话/断开递增，用于丢弃旧会话的迟到回调。 */
     private val sessionEpoch = AtomicInteger(0)
 
+    /** 当前活跃的底层 WS 会话（供外部 AlarmManager 心跳探测使用）。 */
+    @Volatile
+    private var activeSession: WsSession? = null
+
+    /** 服务端下发的默认心跳间隔（秒）。 */
+    @Volatile
+    private var serverHeartbeatSeconds: Int = 30
+
+    /** 是否由外部（AlarmManager）驱动心跳；为 true 时关闭协程内部轮询以利 CPU 深睡。 */
+    @Volatile
+    private var externalHeartbeatMode: Boolean = false
+
+    /** 等待对应 `request_id` 的 `server.pong` 响应。 */
+    private val pendingPongs = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+
     /** 已观测到的最高事件序列；跨线程（transport 回调线程）读写。 */
     @Volatile
     private var lastSequence: Long? = null
@@ -95,15 +117,62 @@ class RealtimeClient(
     @Volatile
     private var resyncRetriedAt: Long? = null
 
-    /** 前台连接；会话存活期间重复调用不建立第二条连接。 */
+    /** 前台或后台连接；会话存活期间重复调用不建立第二条连接。 */
     fun connect() {
         if (sessionJob?.isActive == true) return
         sessionJob = scope.launch { runLoop() }
     }
 
+    /** 网络切换或恢复时调用：清零退避、立即打断等待并重建连接。 */
+    fun reconnectNow() {
+        val wasRunning = sessionJob?.isActive == true
+        if (!wasRunning) {
+            attempt.set(0)
+            connect()
+            return
+        }
+        // 已处于退避或连接中：直接重开循环立即重连；已连接时先探测或直接重连（切网旧 socket 多半半开）
+        disconnect()
+        attempt.set(0)
+        connect()
+    }
+
+    /** 切换心跳驱动模式：熄屏后台保活时设为 true（交由 AlarmManager），亮屏/前台设为 false。 */
+    fun setExternalHeartbeatMode(external: Boolean) {
+        if (externalHeartbeatMode == external) return
+        externalHeartbeatMode = external
+        if (external) {
+            heartbeatJob?.cancel()
+            heartbeatJob = null
+        } else if (_status.value == RealtimeStatus.CONNECTED && activeSession != null) {
+            startHeartbeat(serverHeartbeatSeconds, activeSession)
+        }
+    }
+
+    /**
+     * 外部心跳探测（供 AlarmManager 唤醒后短持锁调用）：
+     * - 未连接时直接触发 [reconnectNow] 并返回 false；
+     * - 已连接时发 `client.ping` 并在 [timeoutMs] 内等待匹配的 `server.pong`，
+     *   超时或发送失败立刻 `cancel()` 强制重连并返回 false。
+     */
+    suspend fun probeHeartbeat(timeoutMs: Long = DEFAULT_PONG_TIMEOUT_MS): Boolean {
+        val session = activeSession
+        if (session == null || _status.value != RealtimeStatus.CONNECTED) {
+            reconnectNow()
+            return false
+        }
+        val alive = sendPingAndAwaitPong(session, timeoutMs)
+        if (!alive) {
+            session.cancel()
+        }
+        return alive
+    }
+
     /** 后台断开并停止重连；保留 lastSequence，回前台重连时继续补同步。 */
     fun disconnect() {
-        sessionEpoch.incrementAndGet() // 隔离旧会话的迟到回调
+        sessionEpoch.incrementAndGet()
+        activeSession = null
+        failPendingPongs()
         sessionJob?.cancel()
         sessionJob = null
         heartbeatJob?.cancel()
@@ -133,10 +202,11 @@ class RealtimeClient(
                 runOnce()
             } catch (e: CancellationException) {
                 if (!currentCoroutineContext().isActive) throw e
-                // 会话内 cancel（如 retryable server.error）按正常断线处理
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // 票据获取失败 / 握手失败 / 网络错误 → 退避后重试
             }
+            activeSession = null
+            failPendingPongs()
             heartbeatJob?.cancel()
             heartbeatJob = null
             if (!currentCoroutineContext().isActive) break
@@ -148,10 +218,11 @@ class RealtimeClient(
 
     private suspend fun runOnce() {
         val base = baseUrl()
-        // 服务器地址变化 → 旧游标作废，不得跨服务器复用序列。
         if (cursorBaseUrl != base) {
-            lastSequence = null
+            lastSequence = loadInitialSequence()
             cursorBaseUrl = base
+        } else if (lastSequence == null) {
+            lastSequence = loadInitialSequence()
         }
         resyncRetriedAt = null
         val epoch = sessionEpoch.incrementAndGet()
@@ -164,7 +235,6 @@ class RealtimeClient(
         suspendCancellableCoroutine<Unit> { cont ->
             val listener = object : WsListener {
                 override fun onFrame(text: String) {
-                    // 纪元校验：断开/重开后旧会话的迟到帧一律丢弃。
                     if (!cont.isActive || epoch != sessionEpoch.get()) return
                     val frame = WsFrameParser.parse(text) ?: return
                     handleFrame(frame, session)
@@ -177,14 +247,17 @@ class RealtimeClient(
 
                 override fun onFailure(t: Throwable) {
                     if (!cont.isActive || epoch != sessionEpoch.get()) return
-                    // 主动 cancel 的收尾按正常断线处理，交由退避循环重连
                     if (t is CancellationException) cont.resume(Unit)
                     else cont.resumeWithException(t)
                 }
             }
             val opened = transport.open(url, originHeader, listener)
             session = opened
-            cont.invokeOnCancellation { opened.cancel() }
+            activeSession = opened
+            cont.invokeOnCancellation {
+                if (activeSession === opened) activeSession = null
+                opened.cancel()
+            }
         }
     }
 
@@ -192,29 +265,27 @@ class RealtimeClient(
         when (frame) {
             is WsFrame.Connected -> {
                 attempt.set(0)
+                serverHeartbeatSeconds = frame.heartbeatSeconds.coerceAtLeast(5)
                 _status.value = RealtimeStatus.CONNECTED
-                // 服务端水位倒退（库恢复/重建）时以水位为准；正常情况从本地
-                // 进度补同步缺口，首连则直接跟水位。
                 val latest = frame.latestSequence
                 val after = minOf(lastSequence ?: latest, latest)
-                lastSequence = after
+                updateSequence(after)
                 session?.send(clientResumeFrame(after))
-                startHeartbeat(frame.heartbeatSeconds, session)
+                if (!externalHeartbeatMode) {
+                    startHeartbeat(serverHeartbeatSeconds, session)
+                }
             }
 
             is WsFrame.Resumed -> {
-                lastSequence = maxOf(lastSequence ?: 0L, frame.throughSequence)
+                val next = maxOf(lastSequence ?: 0L, frame.throughSequence)
+                updateSequence(next)
                 _status.value = RealtimeStatus.CONNECTED
             }
 
             is WsFrame.ResyncRequired -> {
-                // 服务端发完 resync_required 后直接 return 停流
-                // （websocket.go resumeEvents），必须按其 latest_sequence
-                // 重新 client.resume 才能恢复推送；上层同时做全量 REST 重同步。
                 val latest = frame.latestSequence
-                lastSequence = latest
+                updateSequence(latest)
                 if (resyncRetriedAt == latest) {
-                    // 同一游标再次要求 resync → 潜在死循环，交由退避重连自愈。
                     session?.cancel()
                 } else {
                     resyncRetriedAt = latest
@@ -223,12 +294,22 @@ class RealtimeClient(
             }
 
             is WsFrame.Event -> {
-                lastSequence = maxOf(lastSequence ?: 0L, frame.sequence)
+                val next = maxOf(lastSequence ?: 0L, frame.sequence)
+                updateSequence(next)
+            }
+
+            is WsFrame.Pong -> {
+                if (frame.requestId.isNotEmpty()) {
+                    pendingPongs.remove(frame.requestId)?.complete(Unit)
+                } else {
+                    // 无 requestId 时放行全部等待中的 pong
+                    pendingPongs.keys.toList().forEach { key ->
+                        pendingPongs.remove(key)?.complete(Unit)
+                    }
+                }
             }
 
             is WsFrame.ServerError -> {
-                // invalid_sequence：游标高于当前水位（水位倒退），该 resume 之后
-                // 服务端不再推流 → 断开重连，由 Connected 的水位归一自愈。
                 if (frame.retryable || frame.code == "invalid_sequence") session?.cancel()
             }
 
@@ -236,14 +317,57 @@ class RealtimeClient(
         }
     }
 
+    private fun updateSequence(seq: Long) {
+        lastSequence = seq
+        runCatching { onSequenceAdvanced(seq) }
+    }
+
     private fun startHeartbeat(seconds: Int, session: WsSession?) {
         heartbeatJob?.cancel()
+        if (session == null || externalHeartbeatMode) return
         val intervalMs = seconds.coerceAtLeast(5) * 1000L
         heartbeatJob = scope.launch {
             while (isActive) {
                 delay(intervalMs)
-                session?.send(clientPingFrame())
+                if (externalHeartbeatMode) break
+                if (pongTimeoutMs > 0L) {
+                    val ok = sendPingAndAwaitPong(session, pongTimeoutMs)
+                    if (!ok) {
+                        session.cancel()
+                        break
+                    }
+                } else {
+                    if (!session.send(clientPingFrame())) {
+                        session.cancel()
+                        break
+                    }
+                }
             }
         }
+    }
+
+    private suspend fun sendPingAndAwaitPong(session: WsSession, timeoutMs: Long): Boolean {
+        val reqId = UUID.randomUUID().toString()
+        val deferred = CompletableDeferred<Unit>()
+        pendingPongs[reqId] = deferred
+        return try {
+            if (!session.send(clientPingFrame(reqId))) {
+                false
+            } else {
+                withTimeoutOrNull(timeoutMs) { deferred.await() } != null
+            }
+        } finally {
+            pendingPongs.remove(reqId)
+        }
+    }
+
+    private fun failPendingPongs() {
+        pendingPongs.keys.toList().forEach { key ->
+            pendingPongs.remove(key)?.cancel()
+        }
+    }
+
+    companion object {
+        const val DEFAULT_PONG_TIMEOUT_MS = 8_000L
     }
 }

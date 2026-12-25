@@ -14,6 +14,7 @@ import com.fly97.pulse.android.data.api.PulseHttpException
 import com.fly97.pulse.android.data.api.userMessage
 import com.fly97.pulse.android.data.cache.MessageCache
 import com.fly97.pulse.android.data.device.DeviceRegistrar
+import com.fly97.pulse.android.data.device.FcmConnectionState
 import com.fly97.pulse.android.data.model.Channel
 import com.fly97.pulse.android.data.model.QuietHours
 import com.fly97.pulse.android.data.model.ServerSettings
@@ -21,8 +22,13 @@ import com.fly97.pulse.android.data.model.UpdateSettingsRequest
 import com.fly97.pulse.android.data.prefs.AccentScheme
 import com.fly97.pulse.android.data.prefs.LocalPrefs
 import com.fly97.pulse.android.data.prefs.PrefsStore
+import com.fly97.pulse.android.data.prefs.PushMode
 import com.fly97.pulse.android.data.prefs.ThemeMode
+import com.fly97.pulse.android.data.push.NotificationDeduper
 import com.fly97.pulse.android.data.push.PushManager
+import com.fly97.pulse.android.data.push.PushRuntimeController
+import com.fly97.pulse.android.data.realtime.RealtimeClient
+import com.fly97.pulse.android.data.realtime.RealtimeStatus
 import com.fly97.pulse.android.data.session.SessionStore
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,20 +44,22 @@ data class SettingsUiState(
     val channels: List<Channel> = emptyList(),
     val saving: Boolean = false,
     val loggingOut: Boolean = false,
-    val pushConfigured: Boolean = false,
-    val notificationsEnabled: Boolean = false,
+    val ignoringBatteryOptimizations: Boolean = false,
     val notice: String? = null,
     val error: String? = null,
     val expired: Boolean = false,
 )
 
-/** 设置：服务端同步设置（主题/默认频道/免打扰）、本地偏好（强调色/列表密度/自动标读）、FCM 权限与退出登录。 */
+/** 设置：服务端同步设置、本地偏好、三档后台推送模式、FCM 连通状态诊断与退出登录。 */
 class SettingsViewModel(
     private val api: PulseApi,
     private val store: SessionStore,
     private val cache: MessageCache,
     private val deviceRegistrar: DeviceRegistrar,
     private val prefsStore: PrefsStore,
+    private val deduper: NotificationDeduper,
+    private val pushRuntimeController: PushRuntimeController,
+    private val realtime: RealtimeClient,
     private val authState: MutableStateFlow<Boolean>,
     private val notice: MutableStateFlow<String?>,
     private val appContext: Context,
@@ -60,12 +68,13 @@ class SettingsViewModel(
     private val _state = MutableStateFlow(
         SettingsUiState(
             serverUrl = store.serverUrl,
-            pushConfigured = PushManager.isConfigured(appContext),
-            notificationsEnabled = PushManager.notificationsEnabled(appContext),
+            ignoringBatteryOptimizations = PushManager.isIgnoringBatteryOptimizations(appContext),
         ),
     )
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
     val localPrefs: StateFlow<LocalPrefs> = prefsStore.state
+    val fcmState: StateFlow<FcmConnectionState> = deviceRegistrar.fcmState
+    val realtimeStatus: StateFlow<RealtimeStatus> = realtime.status
 
     init {
         refresh()
@@ -76,10 +85,10 @@ class SettingsViewModel(
             _state.update {
                 it.copy(
                     loadingServer = it.serverSettings == null,
-                    pushConfigured = PushManager.isConfigured(appContext),
-                    notificationsEnabled = PushManager.notificationsEnabled(appContext),
+                    ignoringBatteryOptimizations = PushManager.isIgnoringBatteryOptimizations(appContext),
                 )
             }
+            deviceRegistrar.refreshLocalFlags()
             try {
                 val settingsDef = async { api.fetchSettings() }
                 val channelsDef = async { runCatching { api.fetchChannels() }.getOrDefault(emptyList()) }
@@ -105,12 +114,36 @@ class SettingsViewModel(
     }
 
     fun refreshPushState() {
+        deviceRegistrar.refreshLocalFlags()
         _state.update {
-            it.copy(
-                pushConfigured = PushManager.isConfigured(appContext),
-                notificationsEnabled = PushManager.notificationsEnabled(appContext),
-            )
+            it.copy(ignoringBatteryOptimizations = PushManager.isIgnoringBatteryOptimizations(appContext))
         }
+    }
+
+    /** 主动探测本机到 Google FCM 的连通性，并同步上报服务端绑定。 */
+    fun recheckFcm() {
+        viewModelScope.launch {
+            deviceRegistrar.checkAndSyncFcm()
+            val s = deviceRegistrar.fcmState.value
+            _state.update {
+                if (s.tokenReady && s.serverBound) {
+                    it.copy(notice = "FCM 连通正常，已绑定至 Pulse 服务端")
+                } else {
+                    it.copy(notice = s.lastError ?: "FCM 当前不可用")
+                }
+            }
+        }
+    }
+
+    fun setPushMode(mode: PushMode) {
+        prefsStore.setPushMode(mode)
+        pushRuntimeController.syncRuntime()
+        val msg = when (mode) {
+            PushMode.FCM_ONLY -> "已切换为「仅 FCM」模式"
+            PushMode.HYBRID -> "已开启「长连接保活」模式（省电自适应心跳）"
+            PushMode.POLL_ONLY -> "已切换为「定时拉取」模式（每 15 分钟）"
+        }
+        _state.update { it.copy(notice = msg) }
     }
 
     fun updateTheme(mode: ThemeMode) {
@@ -162,6 +195,7 @@ class SettingsViewModel(
         if (_state.value.loggingOut) return
         _state.update { it.copy(loggingOut = true) }
         viewModelScope.launch {
+            pushRuntimeController.stopAll()
             deviceRegistrar.unregisterOnLogout()
             deviceRegistrar.clearShownNotifications()
             var failure: String? = null
@@ -175,6 +209,7 @@ class SettingsViewModel(
             }
             store.clearSession()
             runCatching { cache.clear() }
+            runCatching { deduper.clear() }
             runCatching { prefsStore.clear() }
             runCatching {
                 CookieManager.getInstance().removeAllCookies(null)
@@ -195,6 +230,9 @@ class SettingsViewModel(
                     app.messageCache,
                     app.deviceRegistrar,
                     app.prefsStore,
+                    app.notificationDeduper,
+                    app.pushRuntimeController,
+                    app.realtime,
                     app.authState,
                     app.notice,
                     app.applicationContext,

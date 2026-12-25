@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.fly97.pulse.android.data.prefs.PushMode
 import com.fly97.pulse.android.data.realtime.RealtimeStatus
 import com.fly97.pulse.android.ui.components.ConnectionDot
 import com.fly97.pulse.android.ui.components.PriorityDot
@@ -64,6 +65,8 @@ fun OverviewScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val realtimeStatus by viewModel.realtimeStatus.collectAsState()
+    val fcmState by viewModel.fcmState.collectAsState()
+    val localPrefs by viewModel.localPrefs.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val cs = MaterialTheme.colorScheme
     val ext = MaterialTheme.extendedColors
@@ -192,7 +195,12 @@ fun OverviewScreen(
                                 color = cs.outlineVariant.copy(alpha = 0.6f),
                             )
 
-                            val pushOk = state.pushConfigured && state.notificationsEnabled
+                            val pushOk = fcmState.configured && fcmState.notificationsEnabled && fcmState.tokenReady && fcmState.serverBound
+                            val modeLabel = when (localPrefs.pushMode) {
+                                PushMode.FCM_ONLY -> "仅 FCM"
+                                PushMode.HYBRID -> "长连接保活"
+                                PushMode.POLL_ONLY -> "定时拉取"
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -205,12 +213,14 @@ fun OverviewScreen(
                                     modifier = Modifier.size(20.dp),
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("FCM 原生推送", style = MaterialTheme.typography.titleSmall)
+                                    Text("FCM & 接收模式（$modeLabel）", style = MaterialTheme.typography.titleSmall)
                                     Text(
                                         text = when {
-                                            !state.pushConfigured -> "未配置 Firebase"
-                                            state.notificationsEnabled -> "已授权，后台实时推送"
-                                            else -> "系统通知权限未开启"
+                                            fcmState.checking -> "正在检测 FCM 连通性…"
+                                            !fcmState.configured -> "未配置 Firebase"
+                                            !fcmState.notificationsEnabled -> "系统通知权限未开启"
+                                            pushOk -> "FCM 已连通并绑定服务端"
+                                            else -> fcmState.lastError ?: "FCM 未连通（可在设置切至长连接保活）"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (pushOk) cs.onSurfaceVariant else cs.error,

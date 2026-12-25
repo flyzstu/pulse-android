@@ -38,7 +38,7 @@ class WsProtocolTest {
         )
         assertEquals(WsFrame.ServerError("storage_error", "boom", true), error)
 
-        assertEquals(WsFrame.Other("server.pong"), WsFrameParser.parse(
+        assertEquals(WsFrame.Pong("r"), WsFrameParser.parse(
             """{"type":"server.pong","request_id":"r","data":{"server_time":"2026-01-01T00:00:00Z"}}""",
         ))
     }

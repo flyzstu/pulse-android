@@ -10,14 +10,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * FCM 接收：按频道分组展示通知（[NotificationHelper]），点击进入对应消息详情，
- * 附带“标为已读”快捷操作。退出登录后忽略一切在途推送（令牌已服务端解绑，
- * 这里兜底不展示）。onNewToken 经会话 + CSRF 接口上报轮换。
+ * FCM 接收：按频道分组展示通知（[NotificationHelper]），经 [NotificationDeduper]
+ * 与后台长连接 / WorkManager 兜底统一去重，点击进入对应消息详情并附带“标为已读”。
  */
 class PulseFcmService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
-        // 退出登录后不再展示推送：进程残留、解绑前在途的消息一律丢弃。
         val app = applicationContext as? PulseApp
         if (app == null || !app.sessionStore.hasSession()) {
             Log.i(TAG, "未登录状态收到推送，忽略（退出后不再展示）")
@@ -26,6 +24,11 @@ class PulseFcmService : FirebaseMessagingService() {
         val payload = PushPayload.from(message.data)
         if (payload == null) {
             Log.i(TAG, "drop push: empty title/body keys=${message.data.keys}")
+            return
+        }
+        app.deviceRegistrar.recordFcmMessageReceived()
+        if (!app.notificationDeduper.claimNotification(payload.messageId)) {
+            Log.i(TAG, "dedup drop fcm message_id=${payload.messageId}")
             return
         }
         Log.i(TAG, "received message_id=${payload.messageId} channel=${payload.channel} priority=${payload.priority}")

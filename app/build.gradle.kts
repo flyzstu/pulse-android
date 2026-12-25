@@ -33,8 +33,8 @@ android {
         applicationId = "com.fly97.pulse.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.2.0"
+        versionCode = 8
+        versionName = "0.3.0"
     }
 
     signingConfigs {
@@ -101,6 +101,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     // Firebase 为可选能力：依赖始终参与编译，运行期无 google-services.json 时静默降级。
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))

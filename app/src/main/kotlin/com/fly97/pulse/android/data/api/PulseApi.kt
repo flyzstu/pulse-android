@@ -21,6 +21,8 @@ import com.fly97.pulse.android.data.model.DeviceEnvelope
 import com.fly97.pulse.android.data.model.DeviceListEnvelope
 import com.fly97.pulse.android.data.model.DeviceRecord
 import com.fly97.pulse.android.data.model.ErrorEnvelope
+import com.fly97.pulse.android.data.model.EventListEnvelope
+import com.fly97.pulse.android.data.model.EventPage
 import com.fly97.pulse.android.data.model.HandoffEnvelope
 import com.fly97.pulse.android.data.model.HandoffRequest
 import com.fly97.pulse.android.data.model.MarkAllReadEnvelope
@@ -659,6 +661,29 @@ class PulseApi(
             val body = json.encodeToString(input)
             execute(request("PATCH", apiHttpUrl("/api/v1/settings"), body)) {
                 json.decodeFromString<ServerSettingsEnvelope>(it).data
+            }
+        }
+
+    /* -------------------------------- 事件回放 Events -------------------------------- */
+
+    /**
+     * GET /api/v1/events?after_sequence=...&limit=...
+     * 游标过期返回 410 `cursor_expired`，由调用方回退重同步。
+     */
+    suspend fun fetchEvents(afterSequence: Long, limit: Int = 100): EventPage =
+        withContext(Dispatchers.IO) {
+            val url = apiHttpUrl("/api/v1/events").newBuilder()
+                .addQueryParameter("after_sequence", afterSequence.coerceAtLeast(0L).toString())
+                .addQueryParameter("limit", limit.coerceIn(1, 500).toString())
+                .build()
+            execute(request("GET", url)) {
+                val envelope = json.decodeFromString<EventListEnvelope>(it)
+                EventPage(
+                    events = envelope.data,
+                    hasMore = envelope.meta?.has_more == true,
+                    latestSequence = envelope.meta?.latest_sequence ?: afterSequence,
+                    throughSequence = envelope.meta?.through_sequence ?: afterSequence,
+                )
             }
         }
 }

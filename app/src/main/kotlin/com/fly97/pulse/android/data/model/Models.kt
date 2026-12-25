@@ -348,3 +348,43 @@ data class WsTicket(val ticket: String, val expires_at: String = "")
 
 @Serializable
 data class WsTicketEnvelope(val data: WsTicket)
+
+/* -------------------------------- 事件回放 Events -------------------------------- */
+
+@Serializable
+data class EventAggregate(
+    val type: String = "",
+    val id: String = "",
+)
+
+@Serializable
+data class EventEnvelope(
+    val id: String,
+    val type: String,
+    val version: Int = 1,
+    val occurred_at: String = "",
+    val sequence: Long = 0,
+    val aggregate: EventAggregate? = null,
+    val data: JsonObject? = null,
+)
+
+@Serializable
+data class EventPageMeta(
+    val has_more: Boolean = false,
+    val next_cursor: String? = null,
+    val latest_sequence: Long = 0,
+    val through_sequence: Long = 0,
+)
+
+@Serializable
+data class EventListEnvelope(
+    val data: List<EventEnvelope> = emptyList(),
+    val meta: EventPageMeta? = null,
+)
+
+data class EventPage(
+    val events: List<EventEnvelope>,
+    val hasMore: Boolean,
+    val latestSequence: Long,
+    val throughSequence: Long,
+)

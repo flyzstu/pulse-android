@@ -11,9 +11,13 @@ import com.fly97.pulse.android.data.api.PulseApi
 import com.fly97.pulse.android.data.api.PulseException
 import com.fly97.pulse.android.data.api.PulseHttpException
 import com.fly97.pulse.android.data.api.userMessage
+import com.fly97.pulse.android.data.device.DeviceRegistrar
+import com.fly97.pulse.android.data.device.FcmConnectionState
 import com.fly97.pulse.android.data.model.Channel
 import com.fly97.pulse.android.data.model.Message
 import com.fly97.pulse.android.data.model.Stats
+import com.fly97.pulse.android.data.prefs.LocalPrefs
+import com.fly97.pulse.android.data.prefs.PrefsStore
 import com.fly97.pulse.android.data.push.PushManager
 import com.fly97.pulse.android.data.realtime.RealtimeClient
 import com.fly97.pulse.android.data.realtime.RealtimeStatus
@@ -41,6 +45,8 @@ data class OverviewUiState(
 class OverviewViewModel(
     private val api: PulseApi,
     private val realtime: RealtimeClient,
+    private val deviceRegistrar: DeviceRegistrar,
+    private val prefsStore: PrefsStore,
     private val appContext: Context,
 ) : ViewModel() {
 
@@ -52,6 +58,8 @@ class OverviewViewModel(
     )
     val state: StateFlow<OverviewUiState> = _state.asStateFlow()
     val realtimeStatus: StateFlow<RealtimeStatus> = realtime.status
+    val fcmState: StateFlow<FcmConnectionState> = deviceRegistrar.fcmState
+    val localPrefs: StateFlow<LocalPrefs> = prefsStore.state
 
     init {
         refresh()
@@ -111,7 +119,13 @@ class OverviewViewModel(
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as PulseApp
-                OverviewViewModel(app.api, app.realtime, app.applicationContext)
+                OverviewViewModel(
+                    app.api,
+                    app.realtime,
+                    app.deviceRegistrar,
+                    app.prefsStore,
+                    app.applicationContext,
+                )
             }
         }
     }

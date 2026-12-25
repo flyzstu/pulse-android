@@ -14,6 +14,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.fly97.pulse.android.MainActivity
 import com.fly97.pulse.android.R
+import com.fly97.pulse.android.data.model.Message
+import com.fly97.pulse.android.ui.markdownSummary
 import java.util.UUID
 
 /**
@@ -143,6 +145,19 @@ object NotificationHelper {
     /** 退出登录/清空：撤销全部通知（含各频道摘要）并重置统计。 */
     fun clearAll(context: Context) {
         runCatching { NotificationManagerCompat.from(context).cancelAll() }
+    }
+
+    /** 将服务端 Message（来自 WS / `/api/v1/events` 兜底）转为系统通知。 */
+    fun showFromMessage(context: Context, message: Message): Int? {
+        val summary = markdownSummary(message.body, maxLen = 180)
+        val payload = PushPayload(
+            messageId = message.id,
+            title = message.title.ifBlank { "Pulse" },
+            body = summary.ifBlank { message.title },
+            channel = message.channel.ifBlank { "pulse" },
+            priority = message.priority.ifBlank { "normal" },
+        )
+        return show(context, payload)
     }
 
     private fun build(context: Context, payload: PushPayload, notificationId: Int): android.app.Notification {

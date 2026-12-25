@@ -94,6 +94,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.fly97.pulse.android.PulseApp
 import com.fly97.pulse.android.data.model.Channel
 import com.fly97.pulse.android.data.model.Message
+import com.fly97.pulse.android.data.prefs.PushMode
 import com.fly97.pulse.android.data.push.PushManager
 import com.fly97.pulse.android.ui.components.ConnectionDot
 import com.fly97.pulse.android.ui.components.EmptyState
@@ -163,14 +164,20 @@ fun InboxScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> viewModel.onForeground()
-                Lifecycle.Event.ON_STOP -> viewModel.onBackground()
+                Lifecycle.Event.ON_STOP -> {
+                    if (app.prefsStore.state.value.pushMode != PushMode.HYBRID) {
+                        viewModel.onBackground()
+                    }
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.onBackground()
+            if (app.prefsStore.state.value.pushMode != PushMode.HYBRID) {
+                viewModel.onBackground()
+            }
         }
     }
 
