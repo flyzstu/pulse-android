@@ -14,13 +14,14 @@ concurrency:
 
 # 约定（与工作区 node-proxy-controller/tvplayer-app 等 Gitea Actions 一致）：
 # - 普通分支/PR 只跑 test 任务，**不引用任何 secrets**；
-# - 发布密钥（签名/Firebase）只出现在 release 任务的必要步骤级 env，且仅当
-#   push 到 v*.*.* tag 时执行（配合仓库侧 v* 标签保护收口发布权限）；
+# - 打 v*.*.* tag 时跳过 test，直接只跑 release 单阶段（内含 testDebugUnitTest + assembleRelease），
+#   避免双容器重复恢复缓存与重复跑单测，同时保持发布密钥仅在 tag release 步骤级注入；
 # - release 任务校验 tag 与 app/build.gradle.kts versionName 一致，缺签名配置显式失败。
 
 jobs:
   test:
     name: Unit tests and debug build
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -55,7 +56,7 @@ jobs:
             ~/android-sdk/build-tools
             ~/android-sdk/platform-tools
             ~/android-sdk/licenses
-          key: android-sdk-${{ runner.os }}-${{ hashFiles('app/build.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+          key: android-sdk-${{ runner.os }}-api35-bt35-bt34
           restore-keys: |
             android-sdk-${{ runner.os }}-
 
@@ -107,8 +108,8 @@ jobs:
 
   release:
     name: Signed release and Gitea Release
-    needs: test
     # 受信任版本 tag 才进入发布：仅 push 到 vX.Y.Z；分支与 PR 永不触发。
+    # 本 job 自身已执行 testDebugUnitTest + assembleRelease，不再依赖前置 test job。
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     # 不设 job 级 env：签名/Firebase secrets 按需注入到各自必要步骤，
@@ -146,7 +147,7 @@ jobs:
             ~/android-sdk/build-tools
             ~/android-sdk/platform-tools
             ~/android-sdk/licenses
-          key: android-sdk-${{ runner.os }}-${{ hashFiles('app/build.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+          key: android-sdk-${{ runner.os }}-api35-bt35-bt34
           restore-keys: |
             android-sdk-${{ runner.os }}-
 
