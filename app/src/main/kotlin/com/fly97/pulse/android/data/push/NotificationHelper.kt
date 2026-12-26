@@ -172,12 +172,44 @@ object NotificationHelper {
             .setAutoCancel(true)
 
         val messageId = payload.messageId
-        if (messageId != null && isValidMessageId(messageId)) {
-            builder.setContentIntent(tapIntent(context, messageId, notificationId))
-            builder.addAction(markReadAction(context, messageId, notificationId, payload.channel))
+        val validMessageId = messageId?.takeIf { isValidMessageId(it) }
+        val otpCode = OtpExtractor.extract(title = payload.title, body = payload.body)
+        if (otpCode != null) {
+            builder.addAction(copyCodeAction(context, otpCode, validMessageId, notificationId, payload.channel))
+        }
+        if (validMessageId != null) {
+            builder.setContentIntent(tapIntent(context, validMessageId, notificationId))
+            builder.addAction(markReadAction(context, validMessageId, notificationId, payload.channel))
         }
         return builder.build()
     }
+
+    /** “复制验证码”操作 → 非导出 [CopyCodeReceiver]；写入剪贴板并收起通知。 */
+    private fun copyCodeAction(
+        context: Context,
+        code: String,
+        messageId: String?,
+        notificationId: Int,
+        channel: String,
+    ): NotificationCompat.Action {
+        val intent = Intent(context, CopyCodeReceiver::class.java).apply {
+            putExtra(CopyCodeReceiver.EXTRA_CODE, code)
+            putExtra(CopyCodeReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            putExtra(CopyCodeReceiver.EXTRA_CHANNEL, channel)
+            if (messageId != null) {
+                putExtra(CopyCodeReceiver.EXTRA_MESSAGE_ID, messageId)
+            }
+        }
+        val pending = PendingIntent.getBroadcast(
+            context,
+            notificationId xor COPY_CODE_REQUEST_SALT,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Action.Builder(R.drawable.ic_notification, "复制 $code", pending).build()
+    }
+
+    private const val COPY_CODE_REQUEST_SALT = 0x5F3759DF
 
     /** 点击通知本体 → 打开对应消息详情（explicit组件，immutable PendingIntent）。 */
     private fun tapIntent(context: Context, messageId: String, notificationId: Int): PendingIntent {
