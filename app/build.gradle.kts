@@ -33,8 +33,8 @@ android {
         applicationId = "com.fly97.pulse.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.3.0"
+        versionCode = 9
+        versionName = "0.3.1"
     }
 
     signingConfigs {
