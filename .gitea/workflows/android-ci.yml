@@ -309,8 +309,11 @@ jobs:
         run: |
           set -euo pipefail
           ASSET="pulse-android-${TAG}.apk"
+          ASSET_ARM64="pulse-android-${TAG}-android-arm64.apk"
           cp app/build/outputs/apk/release/app-release.apk "$ASSET"
+          cp app/build/outputs/apk/release/app-release.apk "$ASSET_ARM64"
           sha256sum "$ASSET" > "$ASSET.sha256"
+          sha256sum "$ASSET_ARM64" > "$ASSET_ARM64.sha256"
           cat > BUILD_INFO.txt <<EOF
           version=${VERSION}
           tag=${TAG}
@@ -319,6 +322,7 @@ jobs:
           fcm_note=${FCM_NOTE}
           EOF
           cat "$ASSET.sha256"
+          cat "$ASSET_ARM64.sha256"
           cat BUILD_INFO.txt
 
       - name: Create Gitea release and upload APK + SHA256
@@ -370,8 +374,10 @@ jobs:
 
           upload "pulse-android-${TAG}.apk"
           upload "pulse-android-${TAG}.apk.sha256"
+          upload "pulse-android-${TAG}-android-arm64.apk"
+          upload "pulse-android-${TAG}-android-arm64.apk.sha256"
           upload "BUILD_INFO.txt"
-          echo "发布完成：${tag}（APK + SHA256 + BUILD_INFO）"
+          echo "发布完成：${tag}（APK + arm64 APK + SHA256 + BUILD_INFO）"
 
       - name: Cleanup signing material and temp Firebase config
         if: always()
