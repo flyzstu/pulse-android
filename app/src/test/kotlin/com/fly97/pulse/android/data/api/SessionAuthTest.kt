@@ -44,8 +44,8 @@ class SessionAuthTest {
     @Test
     fun `oidc start url requests a mobile handoff code`() {
         assertEquals(
-            "https://pulse.fly97.fun:8443/api/v1/auth/login?redirect=%2Fapi%2Fv1%2Fsession&handoff=android",
-            LoginViewModel.oidcStartUrl("https://pulse.fly97.fun:8443", "/api/v1/auth/login"),
+            "https://pulse.example.com/api/v1/auth/login?redirect=%2Fapi%2Fv1%2Fsession&handoff=android",
+            LoginViewModel.oidcStartUrl("https://pulse.example.com", "/api/v1/auth/login"),
         )
     }
 

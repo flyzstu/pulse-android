@@ -12,7 +12,7 @@ concurrency:
   group: android-ci-${{ github.ref }}
   cancel-in-progress: false
 
-# 约定（与工作区 node-proxy-controller/tvplayer-app 等 Gitea Actions 一致）：
+# 约定：
 # - 普通分支/PR 只跑 test 任务，**不引用任何 secrets**；
 # - 打 v*.*.* tag 时跳过 test，直接只跑 release 单阶段（内含 testDebugUnitTest + assembleRelease），
 #   避免双容器重复恢复缓存与重复跑单测，同时保持发布密钥仅在 tag release 步骤级注入；
