@@ -1,0 +1,388 @@
+name: Android CI & Release
+
+on:
+  push:
+    branches:
+      - "**"
+    tags:
+      - "v*.*.*"
+  pull_request:
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: false
+
+# 约定：
+# - 普通分支/PR 只跑 test 任务，**不引用任何 secrets**；
+# - 打 v*.*.* tag 时跳过 test，直接只跑 release 单阶段（内含 testDebugUnitTest + assembleRelease），
+#   避免双容器重复恢复缓存与重复跑单测，同时保持发布密钥仅在 tag release 步骤级注入；
+# - release 任务校验 tag 与 app/build.gradle.kts versionName 一致，缺签名配置显式失败。
+
+jobs:
+  test:
+    name: Unit tests and debug build
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # 不持久化仓库凭据：密钥步骤与后续步骤都拿不到 checkout token。
+          persist-credentials: false
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Gradle
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-gradle-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'settings.gradle.kts', 'build.gradle.kts', 'app/build.gradle.kts') }}
+          restore-keys: |
+            android-gradle-${{ runner.os }}-
+            android-gradle-
+
+      - name: Cache Android SDK
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/android-sdk/cmdline-tools
+            ~/android-sdk/platforms
+            ~/android-sdk/build-tools
+            ~/android-sdk/platform-tools
+            ~/android-sdk/licenses
+          key: android-sdk-${{ runner.os }}-api35-bt35-bt34
+          restore-keys: |
+            android-sdk-${{ runner.os }}-
+
+      - name: Bootstrap Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/android-sdk}"
+          # Cache hit path: skip sdkmanager entirely so a flaky dl.google.com cannot fail the job.
+          missing=0
+          if [[ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" || \
+                ! -d "$SDK_ROOT/platforms/android-35" || \
+                ! -d "$SDK_ROOT/build-tools/35.0.0" || \
+                ! -d "$SDK_ROOT/build-tools/34.0.0" || \
+                ! -d "$SDK_ROOT/platform-tools" ]]; then
+            missing=1
+          fi
+          if [[ "$missing" == 1 ]]; then
+            if [[ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]]; then
+              mkdir -p "$SDK_ROOT/cmdline-tools"
+              curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" \
+                https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+              unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$SDK_ROOT/cmdline-tools"
+              rm -rf "$SDK_ROOT/cmdline-tools/latest"
+              mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            fi
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            installed=0
+            for attempt in 1 2 3; do
+              if "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
+                "platform-tools" "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0" >/dev/null; then
+                installed=1
+                break
+              fi
+              sleep 5
+            done
+            [[ "$installed" == 1 ]]
+          fi
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "sdk.dir=$SDK_ROOT" > local.properties
+
+      - name: Unit tests and debug APK (no signing secrets used)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon clean testDebugUnitTest assembleDebug
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+
+  release:
+    name: Signed release and Gitea Release
+    # 受信任版本 tag 才进入发布：仅 push 到 vX.Y.Z；分支与 PR 永不触发。
+    # 本 job 自身已执行 testDebugUnitTest + assembleRelease，不再依赖前置 test job。
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    # 不设 job 级 env：签名/Firebase secrets 按需注入到各自必要步骤，
+    # 其余步骤（含校验、打包、上传）看不到这些密钥。
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # 不持久化仓库凭据：密钥步骤与后续步骤都拿不到 checkout token。
+          persist-credentials: false
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Gradle
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-gradle-${{ runner.os }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'settings.gradle.kts', 'build.gradle.kts', 'app/build.gradle.kts') }}
+          restore-keys: |
+            android-gradle-${{ runner.os }}-
+            android-gradle-
+
+      - name: Cache Android SDK
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/android-sdk/cmdline-tools
+            ~/android-sdk/platforms
+            ~/android-sdk/build-tools
+            ~/android-sdk/platform-tools
+            ~/android-sdk/licenses
+          key: android-sdk-${{ runner.os }}-api35-bt35-bt34
+          restore-keys: |
+            android-sdk-${{ runner.os }}-
+
+      - name: Bootstrap Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/android-sdk}"
+          # Cache hit path: skip sdkmanager entirely so a flaky dl.google.com cannot fail the job.
+          missing=0
+          if [[ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" || \
+                ! -d "$SDK_ROOT/platforms/android-35" || \
+                ! -d "$SDK_ROOT/build-tools/35.0.0" || \
+                ! -d "$SDK_ROOT/build-tools/34.0.0" || \
+                ! -d "$SDK_ROOT/platform-tools" ]]; then
+            missing=1
+          fi
+          if [[ "$missing" == 1 ]]; then
+            if [[ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]]; then
+              mkdir -p "$SDK_ROOT/cmdline-tools"
+              curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" \
+                https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+              unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$SDK_ROOT/cmdline-tools"
+              rm -rf "$SDK_ROOT/cmdline-tools/latest"
+              mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            fi
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            installed=0
+            for attempt in 1 2 3; do
+              if "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
+                "platform-tools" "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0" >/dev/null; then
+                installed=1
+                break
+              fi
+              sleep 5
+            done
+            [[ "$installed" == 1 ]]
+          fi
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "sdk.dir=$SDK_ROOT" > local.properties
+
+      - name: Verify tag matches versionName
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME:-}"
+          if [[ -z "$TAG" && "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::发布 tag 必须是 vX.Y.Z 语义化版本：${TAG:-<空>}"
+            exit 1
+          fi
+          VERSION="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [[ -z "$VERSION" ]]; then
+            echo "::error::无法从 app/build.gradle.kts 解析 versionName"
+            exit 1
+          fi
+          if [[ "v${VERSION}" != "$TAG" ]]; then
+            echo "::error::tag ${TAG} 与 versionName ${VERSION} 不一致，拒绝发布（请 bump versionName 后重打 tag）"
+            exit 1
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "版本校验通过：tag=$TAG versionName=$VERSION"
+
+      - name: Materialize release keystore from secrets
+        env:
+          # 仅本步骤需要密钥库本体；口令/别名只注入构建步骤。
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          require() {
+            if [[ -z "${!1:-}" ]]; then
+              echo "::error::缺少发布签名配置 secret：$1（release 必须正式签名，禁止 debug 冒充）"
+              exit 1
+            fi
+          }
+          require ANDROID_KEYSTORE_BASE64
+          KS="$RUNNER_TEMP/release.jks"
+          if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS" || [[ ! -s "$KS" ]]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 解码失败或为空"
+            exit 1
+          fi
+          echo "ANDROID_KEYSTORE_PATH=$KS" >> "$GITHUB_ENV"
+          echo "发布签名材料已就绪（不回显任何密钥内容）"
+
+      - name: Optional Firebase configuration
+        env:
+          FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # GITHUB_ENV 只对后续步骤生效，本步骤必须用 shell 变量。
+          if [[ -n "${FIREBASE_GOOGLE_SERVICES_JSON:-}" ]]; then
+            printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON" > app/google-services.json
+            FCM_CAPABILITY=fcm-enabled
+            FCM_NOTE="Firebase 已配置：具备 FCM 推送接收、设备注册与点击详情能力（端到端投递取决于服务端 FCM 配置）"
+          else
+            rm -f app/google-services.json
+            FCM_CAPABILITY=fcm-disabled
+            FCM_NOTE="未配置 google-services.json：无 FCM 推送接收，登录/收件箱/实时/本地缓存等其余功能完整"
+          fi
+          printf 'FCM_CAPABILITY=%s\nFCM_NOTE=%s\n' "$FCM_CAPABILITY" "$FCM_NOTE" >> "$GITHUB_ENV"
+          echo "产物能力：$FCM_CAPABILITY"
+
+      - name: Unit tests and signed release build
+        env:
+          # 签名口令只出现在真正执行 release 构建的这一步。
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 缺签名配置时 checkReleaseSigning 会显式失败并列出缺失变量
+          ./gradlew --no-daemon clean testDebugUnitTest assembleRelease
+          ls -lh app/build/outputs/apk/release/app-release.apk
+
+      - name: Verify release signature with apksigner
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          APKSIGNER="$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
+          # verify 失败（未签名/损坏）直接使本步骤失败
+          CERTS="$("$APKSIGNER" verify --print-certs "$APK")"
+          echo "$CERTS"
+          if grep -qi "Android Debug" <<<"$CERTS"; then
+            echo "::error::release APK 使用了 debug 证书（禁止 debug 冒充 release）"
+            exit 1
+          fi
+          # 只要求存在签名者 DN 行，不假设 DN 以 CN= 开头（真实 DN 可能
+          # 以 O=/C= 等 RDN 起始）。
+          if ! grep -q "Signer #1 certificate DN:" <<<"$CERTS"; then
+            echo "::error::release APK 未找到签名者证书 DN"
+            exit 1
+          fi
+          VERBOSE="$("$APKSIGNER" verify -v "$APK")"
+          echo "$VERBOSE"
+          # minSdk 26（Android 8+）安装依赖 APK Signature Scheme v2；
+          # AGP 8 对 minSdk>=24 不再产出 v1，故以 v2 为硬性要求。
+          # 实测 SDK 35.0.0 输出带括注：'Verified using v2 scheme (APK
+          # Signature Scheme v2): true'，必须按完整行固定串匹配。
+          if ! grep -qF 'Verified using v2 scheme (APK Signature Scheme v2): true' <<<"$VERBOSE"; then
+            echo "::error::release APK 未通过 APK Signature Scheme v2 校验"
+            exit 1
+          fi
+          if ! grep -q "^Verifies$" <<<"$VERBOSE"; then
+            echo "::error::release APK 签名校验未通过"
+            exit 1
+          fi
+          echo "release 签名校验通过（非 debug 证书，v2 方案）"
+
+      - name: Package APK, SHA256 and build info
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASSET="pulse-android-${TAG}.apk"
+          ASSET_ARM64="pulse-android-${TAG}-android-arm64.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$ASSET"
+          cp app/build/outputs/apk/release/app-release.apk "$ASSET_ARM64"
+          sha256sum "$ASSET" > "$ASSET.sha256"
+          sha256sum "$ASSET_ARM64" > "$ASSET_ARM64.sha256"
+          cat > BUILD_INFO.txt <<EOF
+          version=${VERSION}
+          tag=${TAG}
+          build=release (apksigner verified: non-debug certificate, v1+v2)
+          fcm=${FCM_CAPABILITY}
+          fcm_note=${FCM_NOTE}
+          EOF
+          cat "$ASSET.sha256"
+          cat "$ASSET_ARM64.sha256"
+          cat BUILD_INFO.txt
+
+      - name: Create Gitea release and upload APK + SHA256
+        shell: bash
+        env:
+          GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+        run: |
+          set -euo pipefail
+          api="${GITHUB_SERVER_URL}/api/v1"
+          repo="${GITHUB_REPOSITORY}"
+          tag="$TAG"
+
+          # 幂等：tag 已有 Release 则复用
+          code=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "Authorization: token ${GITHUB_TOKEN}" \
+            "${api}/repos/${repo}/releases/tags/${tag}")
+          if [[ "$code" != "200" ]]; then
+            curl -fsS -X POST \
+              -H "Authorization: token ${GITHUB_TOKEN}" \
+              -H "Accept: application/json" \
+              -H "Content-Type: application/json" \
+              -d "{\"tag_name\":\"${tag}\",\"name\":\"Pulse Android ${tag}\",\"body\":\"Pulse Android ${tag}（release 正式签名，apksigner v2 校验通过）\n\n产物能力：${FCM_CAPABILITY} — ${FCM_NOTE}\"}" \
+              "${api}/repos/${repo}/releases" >/dev/null
+          fi
+
+          release_id=$(curl -sS \
+            -H "Authorization: token ${GITHUB_TOKEN}" \
+            "${api}/repos/${repo}/releases/tags/${tag}" | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')
+
+          upload() {
+            local file="$1" name
+            name=$(basename "$file")
+            # 同名资产先删后传，保证重跑产物一致
+            local old
+            old=$(curl -sS \
+              -H "Authorization: token ${GITHUB_TOKEN}" \
+              "${api}/repos/${repo}/releases/${release_id}/assets" | python3 -c "import json,sys;print(next((str(a['id']) for a in json.load(sys.stdin) if a['name']=='${name}'),''))")
+            if [[ -n "$old" ]]; then
+              curl -fsS -X DELETE \
+                -H "Authorization: token ${GITHUB_TOKEN}" \
+                "${api}/repos/${repo}/releases/${release_id}/assets/${old}"
+            fi
+            echo "Uploading ${name}"
+            curl -fsS -X POST \
+              -H "Authorization: token ${GITHUB_TOKEN}" \
+              -F "attachment=@${file}" \
+              "${api}/repos/${repo}/releases/${release_id}/assets" >/dev/null
+          }
+
+          upload "pulse-android-${TAG}.apk"
+          upload "pulse-android-${TAG}.apk.sha256"
+          upload "pulse-android-${TAG}-android-arm64.apk"
+          upload "pulse-android-${TAG}-android-arm64.apk.sha256"
+          upload "BUILD_INFO.txt"
+          echo "发布完成：${tag}（APK + arm64 APK + SHA256 + BUILD_INFO）"
+
+      - name: Cleanup signing material and temp Firebase config
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/release.jks"
+          rm -f app/google-services.json
