@@ -22,7 +22,7 @@ jobs:
   test:
     name: Unit tests and debug build
     if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -111,7 +111,7 @@ jobs:
     # 受信任版本 tag 才进入发布：仅 push 到 vX.Y.Z；分支与 PR 永不触发。
     # 本 job 自身已执行 testDebugUnitTest + assembleRelease，不再依赖前置 test job。
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     # 不设 job 级 env：签名/Firebase secrets 按需注入到各自必要步骤，
     # 其余步骤（含校验、打包、上传）看不到这些密钥。
     steps:
