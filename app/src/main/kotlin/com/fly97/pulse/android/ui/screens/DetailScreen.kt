@@ -353,6 +353,13 @@ private fun MessageHeader(
                     contentColor = cs.onSecondaryContainer,
                 )
             }
+            message.tags.forEach { tag ->
+                StatusBadge(
+                    text = "#$tag",
+                    containerColor = cs.primaryContainer,
+                    contentColor = cs.onPrimaryContainer,
+                )
+            }
             if (message.status == "archived") {
                 StatusBadge(
                     text = "已归档",

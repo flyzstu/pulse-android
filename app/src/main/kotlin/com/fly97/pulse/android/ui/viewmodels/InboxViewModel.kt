@@ -15,6 +15,7 @@ import com.fly97.pulse.android.data.cache.MessageCache
 import com.fly97.pulse.android.data.model.Channel
 import com.fly97.pulse.android.data.model.Message
 import com.fly97.pulse.android.data.model.Stats
+import com.fly97.pulse.android.data.model.TagSummary
 import com.fly97.pulse.android.data.prefs.PrefsStore
 import com.fly97.pulse.android.data.prefs.ThemeMode
 import com.fly97.pulse.android.data.realtime.RealtimeClient
@@ -34,12 +35,14 @@ data class InboxUiState(
     val loadingMore: Boolean = false,
     val messages: List<Message> = emptyList(),
     val channels: List<Channel> = emptyList(),
+    val tags: List<TagSummary> = emptyList(),
     val hasMore: Boolean = false,
     val stats: Stats? = null,
     /** all | unread | starred | read | archived */
     val filter: String = "all",
     val channel: String = "all",
     val priority: String = "all",
+    val tag: String = "all",
     val query: String = "",
     val error: String? = null,
     val expired: Boolean = false,
@@ -74,6 +77,7 @@ class InboxViewModel(
             }
         }
         loadChannels()
+        loadTags()
         syncServerTheme()
     }
 
@@ -105,6 +109,15 @@ class InboxViewModel(
         }
     }
 
+    fun loadTags() {
+        val ch = _state.value.channel.takeIf { it != "all" }
+        viewModelScope.launch {
+            runCatching { api.fetchTags(channel = ch) }.getOrNull()?.let { list ->
+                _state.update { it.copy(tags = list) }
+            }
+        }
+    }
+
     fun load(reset: Boolean = true) {
         viewModelScope.launch {
             _state.update {
@@ -119,8 +132,9 @@ class InboxViewModel(
             val status = s.filter.takeIf { it != "all" && it != "starred" }
             val channel = s.channel.takeIf { it != "all" }
             val priority = s.priority.takeIf { it != "all" }
+            val tag = s.tag.takeIf { it != "all" }
             val query = s.query.trim().takeIf { it.isNotEmpty() }
-            val useCache = !starredOnly && channel == null && priority == null
+            val useCache = !starredOnly && channel == null && priority == null && tag == null
             val scope = cache.scope
             try {
                 val page = api.fetchMessages(
@@ -130,6 +144,7 @@ class InboxViewModel(
                     starred = if (starredOnly) true else null,
                     channel = channel,
                     priority = priority,
+                    tag = tag,
                 )
                 cursor = page.nextCursor
                 val merged = if (reset) page.messages else _state.value.messages + page.messages
@@ -156,6 +171,7 @@ class InboxViewModel(
                 if (reset) {
                     loadStats()
                     loadChannels()
+                    loadTags()
                 }
             } catch (e: PulseException) {
                 _state.update { it.copy(loading = false, refreshing = false, loadingMore = false) }
@@ -207,8 +223,15 @@ class InboxViewModel(
         load(reset = true)
     }
 
+    fun setTag(tag: String) {
+        val next = if (_state.value.tag == tag) "all" else tag
+        if (_state.value.tag == next) return
+        _state.update { it.copy(tag = next) }
+        load(reset = true)
+    }
+
     fun applyChannelFilter(slug: String) {
-        _state.update { it.copy(channel = slug, filter = "all") }
+        _state.update { it.copy(channel = slug, filter = "all", tag = "all") }
         load(reset = true)
     }
 
@@ -273,6 +296,7 @@ class InboxViewModel(
                 val updated = api.markAllRead(
                     channel = s.channel.takeIf { it != "all" },
                     priority = s.priority.takeIf { it != "all" },
+                    tag = s.tag.takeIf { it != "all" },
                 )
                 _state.update {
                     it.copy(notice = if (updated > 0) "已将 $updated 条消息标为已读" else "没有未读消息")

@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -88,10 +89,11 @@ import com.fly97.pulse.android.ui.viewmodels.ChannelsViewModel
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChannelsScreen(
     onViewMessages: (String) -> Unit,
+    onBack: (() -> Unit)? = null,
     onSessionExpired: () -> Unit,
     viewModel: ChannelsViewModel = viewModel(factory = ChannelsViewModel.Factory),
 ) {
@@ -104,6 +106,7 @@ fun ChannelsScreen(
     var showCreateSheet by remember { mutableStateOf(false) }
     var editingChannel by remember { mutableStateOf<Channel?>(null) }
     var deletingChannel by remember { mutableStateOf<Channel?>(null) }
+    var mergingChannel by remember { mutableStateOf<Channel?>(null) }
     var showAddDestFor by remember { mutableStateOf<Channel?>(null) }
     var showIssueTokenFor by remember { mutableStateOf<Channel?>(null) }
 
@@ -132,6 +135,77 @@ fun ChannelsScreen(
                 viewModel.showNotice("已复制频道令牌")
             },
             onDismiss = { viewModel.dismissRevealedToken() },
+        )
+    }
+
+    // 合并频道弹窗
+    mergingChannel?.let { src ->
+        val candidates = remember(state.channels, src.id) { state.channels.filter { it.id != src.id } }
+        var targetId by remember(src.id) {
+            mutableStateOf(candidates.find { it.slug == "general" }?.id ?: candidates.firstOrNull()?.id.orEmpty())
+        }
+        var addTag by remember(src.id) { mutableStateOf(src.slug) }
+        var moveTokens by remember(src.id) { mutableStateOf(true) }
+        var deleteSource by remember(src.id) { mutableStateOf(src.slug != "general") }
+        AlertDialog(
+            onDismissRequest = { mergingChannel = null },
+            title = { Text("合并频道「${src.name}」") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "将该频道的消息迁入目标频道，并自动给历史消息补打标签。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                    Text("选择目标频道", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        candidates.forEach { cand ->
+                            FilterChip(
+                                selected = targetId == cand.id,
+                                onClick = { targetId = cand.id },
+                                label = { Text("${cand.name} (${cand.slug})") },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = addTag,
+                        onValueChange = { addTag = it },
+                        label = { Text("附加标签（留空则不打）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = moveTokens, onCheckedChange = { moveTokens = it })
+                        Text("同步迁移活跃 Token（发信不断流）", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (src.slug != "general") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = deleteSource, onCheckedChange = { deleteSource = it })
+                            Text("合并后删除源频道", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = targetId.isNotBlank() && !state.working,
+                    onClick = {
+                        viewModel.mergeChannel(
+                            source = src,
+                            targetChannelId = targetId,
+                            addTag = addTag,
+                            moveTokens = moveTokens,
+                            deleteSource = deleteSource,
+                        ) { mergingChannel = null }
+                    },
+                ) { Text("确认合并") }
+            },
+            dismissButton = {
+                TextButton(onClick = { mergingChannel = null }) { Text("取消") }
+            },
         )
     }
 
@@ -265,7 +339,14 @@ fun ChannelsScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = cs.surface),
-                title = { Text("频道", style = MaterialTheme.typography.titleLarge) },
+                title = { Text("频道管理", style = MaterialTheme.typography.titleLarge) },
+                navigationIcon = {
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    }
+                },
             )
         },
         floatingActionButton = {
@@ -365,6 +446,17 @@ fun ChannelsScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                             color = cs.onSurfaceVariant,
                                         )
+                                    }
+                                    if (state.channels.size > 1) {
+                                        Spacer(Modifier.height(8.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End,
+                                        ) {
+                                            TextButton(onClick = { mergingChannel = ch }) {
+                                                Text("合并到其他频道")
+                                            }
+                                        }
                                     }
                                 }
                             }

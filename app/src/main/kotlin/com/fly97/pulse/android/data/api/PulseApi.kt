@@ -27,6 +27,9 @@ import com.fly97.pulse.android.data.model.HandoffEnvelope
 import com.fly97.pulse.android.data.model.HandoffRequest
 import com.fly97.pulse.android.data.model.MarkAllReadEnvelope
 import com.fly97.pulse.android.data.model.MarkAllReadRequest
+import com.fly97.pulse.android.data.model.MergeChannelEnvelope
+import com.fly97.pulse.android.data.model.MergeChannelRequest
+import com.fly97.pulse.android.data.model.MergeChannelResult
 import com.fly97.pulse.android.data.model.Message
 import com.fly97.pulse.android.data.model.MessageEnvelope
 import com.fly97.pulse.android.data.model.MessageListEnvelope
@@ -41,6 +44,8 @@ import com.fly97.pulse.android.data.model.ServerSettingsEnvelope
 import com.fly97.pulse.android.data.model.SessionEnvelope
 import com.fly97.pulse.android.data.model.Stats
 import com.fly97.pulse.android.data.model.StatsEnvelope
+import com.fly97.pulse.android.data.model.TagListEnvelope
+import com.fly97.pulse.android.data.model.TagSummary
 import com.fly97.pulse.android.data.model.TestActionEnvelope
 import com.fly97.pulse.android.data.model.TestActionResult
 import com.fly97.pulse.android.data.model.UpdateChannelDestinationRequest
@@ -304,6 +309,7 @@ class PulseApi(
         starred: Boolean? = null,
         channel: String? = null,
         priority: String? = null,
+        tag: String? = null,
     ): MessagePage = withContext(Dispatchers.IO) {
         val url = apiHttpUrl("/api/v1/messages").newBuilder().apply {
             addQueryParameter("limit", limit.toString())
@@ -316,6 +322,8 @@ class PulseApi(
                 ?.let { addQueryParameter("channel", it) }
             priority?.takeIf { it.isNotEmpty() && it != "all" }
                 ?.let { addQueryParameter("priority", it) }
+            tag?.takeIf { it.isNotEmpty() && it != "all" }
+                ?.let { addQueryParameter("tag", it) }
         }.build()
         execute(request("GET", url)) {
             val envelope = json.decodeFromString<MessageListEnvelope>(it)
@@ -367,15 +375,27 @@ class PulseApi(
     suspend fun markAllRead(
         channel: String? = null,
         priority: String? = null,
+        tag: String? = null,
     ): Int = withContext(Dispatchers.IO) {
         val url = apiHttpUrl("/api/v1/messages/mark-all-read")
-        val body = if (channel != null || priority != null) {
-            json.encodeToString(MarkAllReadRequest(channel = channel, priority = priority))
+        val body = if (channel != null || priority != null || tag != null) {
+            json.encodeToString(MarkAllReadRequest(channel = channel, priority = priority, tag = tag))
         } else {
             "{}"
         }
         execute(request("POST", url, body)) {
             json.decodeFromString<MarkAllReadEnvelope>(it).data.updated
+        }
+    }
+
+    /** GET /api/v1/tags — 标签弱聚合计数。 */
+    suspend fun fetchTags(channel: String? = null): List<TagSummary> = withContext(Dispatchers.IO) {
+        val url = apiHttpUrl("/api/v1/tags").newBuilder().apply {
+            channel?.takeIf { it.isNotEmpty() && it != "all" }
+                ?.let { addQueryParameter("channel", it) }
+        }.build()
+        execute(request("GET", url)) {
+            json.decodeFromString<TagListEnvelope>(it).data
         }
     }
 
@@ -503,6 +523,20 @@ class PulseApi(
     suspend fun deleteChannel(channelId: String): Unit = withContext(Dispatchers.IO) {
         val url = apiHttpUrl("/api/v1/channels").newBuilder().addPathSegment(channelId).build()
         execute(request("DELETE", url)) { }
+    }
+
+    suspend fun mergeChannel(
+        channelId: String,
+        input: MergeChannelRequest,
+    ): MergeChannelResult = withContext(Dispatchers.IO) {
+        val url = apiHttpUrl("/api/v1/channels").newBuilder()
+            .addPathSegment(channelId)
+            .addPathSegment("merge")
+            .build()
+        val body = json.encodeToString(input)
+        execute(request("POST", url, body)) {
+            json.decodeFromString<MergeChannelEnvelope>(it).data
+        }
     }
 
     suspend fun fetchChannelTokens(channelId: String): List<ChannelToken> = withContext(Dispatchers.IO) {

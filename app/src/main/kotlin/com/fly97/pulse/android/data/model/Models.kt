@@ -53,6 +53,7 @@ data class Message(
     val status: String = "unread",
     val starred: Boolean = false,
     val dedup_key: String? = null,
+    val tags: List<String> = emptyList(),
     val reply_count: Long = 0,
     val payload: JsonObject? = null,
     val created_at: String = "",
@@ -119,11 +120,45 @@ data class Stats(
 @Serializable
 data class StatsEnvelope(val data: Stats)
 
+@Serializable
+data class TagSummary(
+    val tag: String,
+    val total: Long = 0,
+    val unread: Long = 0,
+)
+
+@Serializable
+data class TagListEnvelope(val data: List<TagSummary> = emptyList())
+
+@Serializable
+data class MergeChannelRequest(
+    val target_channel_id: String,
+    val add_tag: String? = null,
+    val move_tokens: Boolean = true,
+    val delete_source: Boolean = true,
+)
+
+@Serializable
+data class MergeChannelResult(
+    val source_channel_id: String = "",
+    val source_channel_slug: String = "",
+    val target_channel_id: String = "",
+    val target_channel_slug: String = "",
+    val moved_messages: Long = 0,
+    val moved_tokens: Long = 0,
+    val added_tag: String = "",
+    val source_deleted: Boolean = false,
+)
+
+@Serializable
+data class MergeChannelEnvelope(val data: MergeChannelResult)
+
 /** POST /api/v1/messages/mark-all-read */
 @Serializable
 data class MarkAllReadRequest(
     val channel: String? = null,
     val priority: String? = null,
+    val tag: String? = null,
 )
 
 @Serializable

@@ -18,6 +18,7 @@ import com.fly97.pulse.android.data.model.CreateChannelRequest
 import com.fly97.pulse.android.data.model.CreateChannelTokenRequest
 import com.fly97.pulse.android.data.model.CreatedChannelToken
 import com.fly97.pulse.android.data.model.DeviceRecord
+import com.fly97.pulse.android.data.model.MergeChannelRequest
 import com.fly97.pulse.android.data.model.UpdateChannelDestinationRequest
 import com.fly97.pulse.android.data.model.UpdateChannelRequest
 import kotlinx.coroutines.async
@@ -200,6 +201,35 @@ class ChannelsViewModel(private val api: PulseApi) : ViewModel() {
                 )
             }
             refresh()
+        }
+    }
+
+    fun mergeChannel(
+        source: Channel,
+        targetChannelId: String,
+        addTag: String,
+        moveTokens: Boolean,
+        deleteSource: Boolean,
+        onDone: () -> Unit,
+    ) {
+        runWorking {
+            val res = api.mergeChannel(
+                source.id,
+                MergeChannelRequest(
+                    target_channel_id = targetChannelId,
+                    add_tag = addTag.trim(),
+                    move_tokens = moveTokens,
+                    delete_source = source.slug != "general" && deleteSource,
+                ),
+            )
+            _state.update {
+                it.copy(
+                    selectedChannel = if (it.selectedChannel?.id == source.id) null else it.selectedChannel,
+                    notice = "已将 ${res.moved_messages} 条消息合并至 ${res.target_channel_slug}",
+                )
+            }
+            refresh()
+            onDone()
         }
     }
 

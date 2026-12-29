@@ -90,6 +90,7 @@ private fun formatEpochMs(ms: Long?): String {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
+    onOpenChannels: () -> Unit = {},
     onSessionExpired: () -> Unit,
     viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory),
 ) {
@@ -156,7 +157,7 @@ fun SettingsScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = cs.surface),
-                title = { Text("设置", style = MaterialTheme.typography.titleLarge) },
+                title = { Text("管理", style = MaterialTheme.typography.titleLarge) },
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -169,6 +170,32 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // 0. 推送与路由（频道收敛收纳于此）
+            SectionCard(title = "推送与路由") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "频道管理",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = cs.onSurface,
+                        )
+                        Text(
+                            text = "管理策略频道、令牌与推送目标，支持将冗余频道合并为标签",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    FilledTonalButton(onClick = onOpenChannels) {
+                        Text("管理")
+                    }
+                }
+            }
+
             // 1. 后台推送模式（弱网 / 无 FCM 省电兜底）
             SectionCard(title = "后台接收模式（本机）") {
                 val modeOptions = listOf(

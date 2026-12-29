@@ -72,9 +72,8 @@ private data class TopTab(
 private val TOP_TABS = listOf(
     TopTab(Routes.INBOX, "收件箱", Icons.Filled.Inbox, Icons.Outlined.Inbox),
     TopTab(Routes.OVERVIEW, "概览", Icons.Filled.Insights, Icons.Outlined.Insights),
-    TopTab(Routes.CHANNELS, "频道", Icons.Filled.Tag, Icons.Outlined.Tag),
     TopTab(Routes.DEVICES, "设备", Icons.Filled.Devices, Icons.Outlined.Devices),
-    TopTab(Routes.SETTINGS, "设置", Icons.Filled.Settings, Icons.Outlined.Settings),
+    TopTab(Routes.SETTINGS, "管理", Icons.Filled.Settings, Icons.Outlined.Settings),
 )
 
 private val TOP_TAB_ROUTES = TOP_TABS.map { it.route }.toSet()
@@ -233,6 +232,7 @@ fun PulseNavHost(
                             inboxViewModel.applyChannelFilter(slug)
                             navigateTopTab(Routes.INBOX)
                         },
+                        onBack = { navController.popBackStack() },
                         onSessionExpired = onSessionExpired,
                     )
                 }
@@ -240,7 +240,14 @@ fun PulseNavHost(
                     DevicesScreen(onSessionExpired = onSessionExpired)
                 }
                 composable(Routes.SETTINGS) {
-                    SettingsScreen(onSessionExpired = onSessionExpired)
+                    SettingsScreen(
+                        onOpenChannels = {
+                            navController.navigate(Routes.CHANNELS) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onSessionExpired = onSessionExpired,
+                    )
                 }
                 composable(
                     route = Routes.DETAIL,

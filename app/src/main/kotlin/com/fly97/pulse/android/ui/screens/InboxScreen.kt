@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.FilterList
@@ -139,6 +140,7 @@ fun InboxScreen(
     val listState = rememberLazyListState()
     var searchOpen by remember { mutableStateOf(false) }
     var filterSheetOpen by remember { mutableStateOf(false) }
+    var viewMenuOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { viewModel.load(reset = true) }
 
@@ -211,8 +213,20 @@ fun InboxScreen(
     val scrolled by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8 }
     }
-    val activeFilterCount = (if (state.channel != "all") 1 else 0) + (if (state.priority != "all") 1 else 0)
+    val activeFilterCount = (if (state.channel != "all") 1 else 0) +
+        (if (state.priority != "all") 1 else 0) +
+        (if (state.tag != "all") 1 else 0)
     val channelMap = remember(state.channels) { state.channels.associateBy { it.slug } }
+    val headerTitle = remember(state.filter, state.channel, channelMap) {
+        when {
+            state.channel != "all" -> "频道 · ${channelMap[state.channel]?.name ?: state.channel}"
+            state.filter == "unread" -> "未读消息"
+            state.filter == "starred" -> "星标消息"
+            state.filter == "read" -> "已读消息"
+            state.filter == "archived" -> "已归档"
+            else -> "收件箱"
+        }
+    }
 
     if (filterSheetOpen) {
         FilterBottomSheet(
@@ -239,27 +253,88 @@ fun InboxScreen(
                     },
                 ),
                 title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text("收件箱", style = MaterialTheme.typography.titleLarge)
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    Box {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            Surface(
+                                onClick = { viewMenuOpen = true },
+                                shape = RoundedCornerShape(10.dp),
+                                color = androidx.compose.ui.graphics.Color.Transparent,
                             ) {
-                                ConnectionDot(status = realtimeStatus)
-                                val unread = state.stats?.unread ?: 0
-                                Text(
-                                    text = if (unread > 0) "$unread 未读" else "已全部看完",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = headerTitle,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Icon(
+                                        Icons.Default.ArrowDropDown,
+                                        contentDescription = "切换视图",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    ConnectionDot(status = realtimeStatus)
+                                    val unread = state.stats?.unread ?: 0
+                                    Text(
+                                        text = if (unread > 0) "$unread 未读" else "已看完",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = viewMenuOpen,
+                            onDismissRequest = { viewMenuOpen = false },
+                        ) {
+                            FILTERS.forEach { (key, label) ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = label,
+                                            fontWeight = if (state.filter == key && state.channel == "all") FontWeight.SemiBold else FontWeight.Normal,
+                                        )
+                                    },
+                                    onClick = {
+                                        viewMenuOpen = false
+                                        viewModel.setAdvancedFilters("all", state.priority)
+                                        viewModel.setFilter(key)
+                                    },
                                 )
+                            }
+                            if (state.channels.isNotEmpty()) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                state.channels.forEach { ch ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "频道 · ${ch.name}",
+                                                fontWeight = if (state.channel == ch.slug) FontWeight.SemiBold else FontWeight.Normal,
+                                            )
+                                        },
+                                        onClick = {
+                                            viewMenuOpen = false
+                                            viewModel.applyChannelFilter(ch.slug)
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -324,26 +399,34 @@ fun InboxScreen(
                 )
             }
 
-            // 视图筛选 Chip 栏
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FILTERS.forEach { (key, label) ->
+            // 单排 Tags 弱聚合筛选条
+            if (state.tags.isNotEmpty() || state.tag != "all") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     FilterChip(
-                        selected = state.filter == key,
-                        onClick = { viewModel.setFilter(key) },
-                        label = { Text(label) },
+                        selected = state.tag == "all",
+                        onClick = { if (state.tag != "all") viewModel.setTag("all") },
+                        label = { Text("全部") },
                     )
+                    state.tags.forEach { item ->
+                        val label = if (item.unread > 0) "#${item.tag} ${item.unread}" else "#${item.tag}"
+                        FilterChip(
+                            selected = state.tag == item.tag,
+                            onClick = { viewModel.setTag(item.tag) },
+                            label = { Text(label) },
+                        )
+                    }
                 }
             }
 
             // 已激活的频道 / 优先级高级筛选条
-            if (activeFilterCount > 0) {
+            if (state.channel != "all" || state.priority != "all") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -407,6 +490,7 @@ fun InboxScreen(
                                     TextButton(onClick = {
                                         viewModel.onQueryChange("")
                                         viewModel.setAdvancedFilters("all", "all")
+                                        viewModel.setTag("all")
                                         viewModel.setFilter("all")
                                     }) { Text("重置筛选") }
                                 }
@@ -545,6 +629,29 @@ private fun MessageRow(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+
+                if (message.tags.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        message.tags.take(3).forEach { tag ->
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = cs.primaryContainer.copy(alpha = 0.65f),
+                            ) {
+                                Text(
+                                    text = "#$tag",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                     }
                 }
 
