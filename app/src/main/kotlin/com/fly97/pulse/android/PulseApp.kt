@@ -13,6 +13,7 @@ import com.fly97.pulse.android.data.push.PushManager
 import com.fly97.pulse.android.data.push.PushRuntimeController
 import com.fly97.pulse.android.data.realtime.RealtimeClient
 import com.fly97.pulse.android.data.session.SessionStore
+import com.fly97.pulse.android.sms.SmsCoordinator
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,8 @@ class PulseApp : Application() {
     lateinit var notificationDeduper: NotificationDeduper
         private set
     lateinit var pushRuntimeController: PushRuntimeController
+        private set
+    lateinit var smsCoordinator: SmsCoordinator
         private set
 
     private val startedActivities = AtomicInteger(0)
@@ -106,6 +109,17 @@ class PulseApp : Application() {
         deviceRegistrar = DeviceRegistrar(this, api, deviceStore)
         prefsStore = PrefsStore(this)
         pushRuntimeController = PushRuntimeController(this)
+        smsCoordinator = SmsCoordinator(
+            appContext = this,
+            api = api,
+            sessionStore = sessionStore,
+            deviceStore = deviceStore,
+            notificationDeduper = notificationDeduper,
+        )
+        if (smsCoordinator.prefs.current.enabled) {
+            smsCoordinator.scheduleCatchUp()
+            smsCoordinator.scheduleCatchUpAlarm()
+        }
         // Firebase 未配置时静默跳过，不影响启动。
         PushManager.initIfConfigured(this)
     }

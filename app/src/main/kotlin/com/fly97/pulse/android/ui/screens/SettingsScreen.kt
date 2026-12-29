@@ -64,6 +64,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fly97.pulse.android.BuildConfig
+import com.fly97.pulse.android.PulseApp
 import com.fly97.pulse.android.data.model.QuietHours
 import com.fly97.pulse.android.data.prefs.AccentScheme
 import com.fly97.pulse.android.data.prefs.PushMode
@@ -91,6 +92,7 @@ private fun formatEpochMs(ms: Long?): String {
 @Composable
 fun SettingsScreen(
     onOpenChannels: () -> Unit = {},
+    onOpenSmsForward: () -> Unit = {},
     onSessionExpired: () -> Unit,
     viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory),
 ) {
@@ -101,6 +103,8 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showLogoutConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val pulseApp = context.applicationContext as PulseApp
+    val smsConfig by pulseApp.smsCoordinator.prefs.state.collectAsState()
     val cs = MaterialTheme.colorScheme
     val ext = MaterialTheme.extendedColors
 
@@ -170,6 +174,38 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // -1. 本机数据源：短信转发首屏卡片（默认关闭，极简不打扰）
+            SectionCard(title = "本机数据源") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "本机短信源",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = cs.onSurface,
+                        )
+                        Text(
+                            text = if (smsConfig.enabled) {
+                                val target = smsConfig.channelSlug.ifBlank { "未绑定" }
+                                val tags = smsConfig.defaultTags.ifBlank { "sms" }
+                                "运行中 · 转发至 $target · 默认 #$tags"
+                            } else {
+                                "未开启 · 不申请短信权限，不影响通知接收"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (smsConfig.enabled) cs.primary else cs.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    FilledTonalButton(onClick = onOpenSmsForward) {
+                        Text(if (smsConfig.enabled) "记录与规则" else "配置")
+                    }
+                }
+            }
+
             // 0. 推送与路由（频道收敛收纳于此）
             SectionCard(title = "推送与路由") {
                 Row(

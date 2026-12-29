@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("com.google.devtools.ksp")
 }
 
 // 可选 Firebase：只有存在 google-services.json 才启用插件，缺失时工程照常构建。
@@ -33,8 +34,8 @@ android {
         applicationId = "com.fly97.pulse.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.4.0"
+        versionCode = 13
+        versionName = "0.5.0"
     }
 
     signingConfigs {
@@ -102,6 +103,16 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+
+    // 本机短信转发本地数据库（Room + KSP）
+    val roomVersion = "2.6.1"
+    implementation("androidx.room:room-runtime:$roomVersion")
+    implementation("androidx.room:room-ktx:$roomVersion")
+    ksp("androidx.room:room-compiler:$roomVersion")
+
+    // 可选 Shizuku 增强：未安装或未启动时运行时静默降级
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 
     // Firebase 为可选能力：依赖始终参与编译，运行期无 google-services.json 时静默降级。
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))

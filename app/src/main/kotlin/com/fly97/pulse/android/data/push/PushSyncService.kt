@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -26,6 +27,7 @@ import com.fly97.pulse.android.R
 import com.fly97.pulse.android.data.prefs.PushMode
 import com.fly97.pulse.android.data.realtime.RealtimeStatus
 import com.fly97.pulse.android.data.realtime.WsFrame
+import com.fly97.pulse.android.sms.ingest.SmsContentObserver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,6 +52,7 @@ class PushSyncService : Service() {
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastNetworkHandle: Long? = null
+    private var smsContentObserver: SmsContentObserver? = null
 
     @Volatile
     private var onWifi: Boolean = true
@@ -104,6 +107,7 @@ class PushSyncService : Service() {
         ContextCompat.registerReceiver(this, systemReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
         registerNetworkWatcher()
+        registerSmsObserver()
         startObservingRealtime()
     }
 
@@ -127,6 +131,7 @@ class PushSyncService : Service() {
         cancelHeartbeatAlarm()
         runCatching { unregisterReceiver(systemReceiver) }
         unregisterNetworkWatcher()
+        unregisterSmsObserver()
         statusJob?.cancel()
         framesJob?.cancel()
         val app = appOrNull()
@@ -321,6 +326,21 @@ class PushSyncService : Service() {
         val cb = networkCallback ?: return
         runCatching { cm.unregisterNetworkCallback(cb) }
         networkCallback = null
+    }
+
+    private fun registerSmsObserver() {
+        val app = appOrNull() ?: return
+        val observer = SmsContentObserver(app.smsCoordinator)
+        runCatching {
+            contentResolver.registerContentObserver(Uri.parse("content://sms"), true, observer)
+            smsContentObserver = observer
+        }
+    }
+
+    private fun unregisterSmsObserver() {
+        val observer = smsContentObserver ?: return
+        runCatching { contentResolver.unregisterContentObserver(observer) }
+        smsContentObserver = null
     }
 
     private inline fun withShortWakeLock(tag: String, timeoutMs: Long, block: () -> Unit) {

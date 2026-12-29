@@ -49,6 +49,7 @@ import com.fly97.pulse.android.ui.screens.InboxScreen
 import com.fly97.pulse.android.ui.screens.LoginScreen
 import com.fly97.pulse.android.ui.screens.OverviewScreen
 import com.fly97.pulse.android.ui.screens.SettingsScreen
+import com.fly97.pulse.android.ui.screens.SmsForwardScreen
 import com.fly97.pulse.android.ui.viewmodels.InboxViewModel
 
 object Routes {
@@ -57,6 +58,7 @@ object Routes {
     const val CHANNELS = "channels"
     const val DEVICES = "devices"
     const val SETTINGS = "settings"
+    const val SMS_FORWARD = "sms_forward"
     const val DETAIL = "detail/{messageId}"
 
     fun detail(messageId: String) = "detail/$messageId"
@@ -96,6 +98,7 @@ fun PulseRoot(app: PulseApp) {
         PulseNavHost(
             onSessionExpired = {
                 app.pushRuntimeController.stopAll()
+                app.smsCoordinator.onLogoutOrSessionExpired()
                 app.notificationDeduper.clear()
                 app.sessionStore.clearSession()
                 app.messageCache.clear()
@@ -246,7 +249,17 @@ fun PulseNavHost(
                                 launchSingleTop = true
                             }
                         },
+                        onOpenSmsForward = {
+                            navController.navigate(Routes.SMS_FORWARD) {
+                                launchSingleTop = true
+                            }
+                        },
                         onSessionExpired = onSessionExpired,
+                    )
+                }
+                composable(Routes.SMS_FORWARD) {
+                    SmsForwardScreen(
+                        onBack = { navController.popBackStack() },
                     )
                 }
                 composable(

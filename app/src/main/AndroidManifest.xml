@@ -10,6 +10,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 本机短信源（默认关闭，用户主动开启时才动态申请） -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
 
     <application
         android:name=".PulseApp"
@@ -74,6 +79,30 @@
         <receiver
             android:name=".data.push.CopyCodeReceiver"
             android:exported="false" />
+
+        <!-- 本机短信源：系统短信广播接收器（关闭开关时短路返回） -->
+        <receiver
+            android:name=".sms.ingest.SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="999">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 本机短信源：不依赖 WorkManager 调度的 30 分钟兜底回扫闹钟 -->
+        <receiver
+            android:name=".sms.ingest.SmsCatchUpAlarmReceiver"
+            android:exported="false" />
+
+        <!-- 可选 Shizuku Provider：用于免手动受限设置授权与 AppOps 放行 -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <!-- 移除自动初始化：由 PushManager 在确认 google-services.json 存在后手动初始化，
              避免缺配置时 Firebase 自动初始化导致启动异常。 -->
