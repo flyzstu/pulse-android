@@ -12,7 +12,9 @@ import com.fly97.pulse.android.data.api.PulseHttpException
 import com.fly97.pulse.android.data.api.userMessage
 import com.fly97.pulse.android.data.device.DeviceStore
 import com.fly97.pulse.android.data.model.DeviceRecord
+import com.fly97.pulse.android.data.model.TagSummary
 import com.fly97.pulse.android.data.model.UpdateDeviceRequest
+import com.fly97.pulse.android.sms.core.RuleMatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +25,7 @@ data class DevicesUiState(
     val loading: Boolean = true,
     val refreshing: Boolean = false,
     val devices: List<DeviceRecord> = emptyList(),
+    val availableTags: List<TagSummary> = emptyList(),
     val currentInstallationId: String = "",
     val working: Boolean = false,
     val notice: String? = null,
@@ -55,11 +58,13 @@ class DevicesViewModel(
             }
             try {
                 val list = api.fetchDevices()
+                val tags = runCatching { api.fetchTags() }.getOrDefault(emptyList())
                 _state.update {
                     it.copy(
                         loading = false,
                         refreshing = false,
                         devices = list,
+                        availableTags = tags,
                         currentInstallationId = deviceStore.installationId,
                     )
                 }
@@ -74,6 +79,7 @@ class DevicesViewModel(
         name: String,
         identifier: String,
         minPriority: String,
+        mutedTagsRaw: String,
         onDone: () -> Unit,
     ) {
         if (_state.value.working) return
@@ -86,6 +92,7 @@ class DevicesViewModel(
                         name = name.trim().takeIf { it.isNotEmpty() },
                         identifier = identifier.trim().takeIf { it.isNotEmpty() },
                         min_priority = minPriority,
+                        muted_tags = RuleMatcher.parseTags(mutedTagsRaw),
                     ),
                 )
                 _state.update { it.copy(working = false, notice = "设备配置已保存") }

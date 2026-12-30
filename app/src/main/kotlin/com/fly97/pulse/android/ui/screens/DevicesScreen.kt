@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fly97.pulse.android.data.model.DeviceRecord
+import com.fly97.pulse.android.sms.core.RuleMatcher
 import com.fly97.pulse.android.ui.components.EmptyState
 import com.fly97.pulse.android.ui.components.PriorityBadge
 import com.fly97.pulse.android.ui.components.StatusBadge
@@ -114,6 +115,8 @@ fun DevicesScreen(
         var name by remember(dev) { mutableStateOf(dev.name) }
         var identifier by remember(dev) { mutableStateOf(dev.identifier) }
         var minPriority by remember(dev) { mutableStateOf(dev.min_priority) }
+        var mutedTagsRaw by remember(dev) { mutableStateOf(dev.muted_tags.joinToString(", ")) }
+        val currentMuted = remember(mutedTagsRaw) { RuleMatcher.parseTags(mutedTagsRaw) }
         AlertDialog(
             onDismissRequest = { editingDevice = null },
             title = { Text("编辑设备") },
@@ -145,13 +148,40 @@ fun DevicesScreen(
                             }
                         }
                     }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = mutedTagsRaw,
+                            onValueChange = { mutedTagsRaw = it },
+                            label = { Text("屏蔽推送的标签（如 sms, news）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (state.availableTags.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                state.availableTags.take(10).forEach { item ->
+                                    val selected = item.tag in currentMuted
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = {
+                                            val next = if (selected) currentMuted - item.tag else currentMuted + item.tag
+                                            mutedTagsRaw = next.joinToString(", ")
+                                        },
+                                        label = { Text("#${item.tag}") },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     enabled = !state.working && name.isNotBlank(),
                     onClick = {
-                        viewModel.updateDevice(dev.id, name, identifier, minPriority) {
+                        viewModel.updateDevice(dev.id, name, identifier, minPriority, mutedTagsRaw) {
                             editingDevice = null
                         }
                     },
@@ -254,6 +284,14 @@ fun DevicesScreen(
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = cs.onSurfaceVariant,
                                             )
+                                            if (dev.muted_tags.isNotEmpty()) {
+                                                Spacer(Modifier.height(4.dp))
+                                                Text(
+                                                    text = "已屏蔽推送：${dev.muted_tags.joinToString(" ") { "#$it" }}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = cs.error,
+                                                )
+                                            }
                                         }
                                     }
 

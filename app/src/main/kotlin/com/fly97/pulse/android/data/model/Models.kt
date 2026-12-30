@@ -322,6 +322,7 @@ data class DeviceRecord(
     val user_agent: String? = null,
     val enabled: Boolean = true,
     val min_priority: String = "low",
+    val muted_tags: List<String> = emptyList(),
     val last_seen_at: String? = null,
     val created_at: String = "",
     /** 仅表示服务端是否存有可用令牌；响应从不回显令牌本身。 */
@@ -339,6 +340,7 @@ data class UpdateDeviceRequest(
     val name: String? = null,
     val identifier: String? = null,
     val min_priority: String? = null,
+    val muted_tags: List<String>? = null,
 )
 
 /** DELETE /api/v1/devices/{id}/fcm 响应。 */
