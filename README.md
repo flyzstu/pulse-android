@@ -2,9 +2,16 @@
 
 [Pulse](../pulse) 个人通知中心的原生 Android 客户端（Kotlin + Jetpack Compose + Material 3）。
 
+## 界面预览
+
+> 下图为脱敏示例界面，依次展示 4-Tab 收件箱（单排 `#tag` 聚合与验证码一键复制）、管理页（本机数据源与推送模式切换），以及内置本机短信转发与可选 Shizuku 一键放行。
+
+![Pulse Android 界面预览](docs/screenshots/android-overview.png)
+
 ## 主要功能
 
-- **多页面管理**：概览（Overview）、收件箱（Inbox）、频道管理（Channels）、设备管理（Devices）、消息详情（支持 Markdown 渲染与原始 payload 查看）与设置页。
+- **4-Tab 极简导航与原生 Tags**：收件箱（单排 `#tag` 弱聚合筛选、视图/频道下拉切换）、概览（Overview）、设备（Devices，支持配置设备级屏蔽标签 `muted_tags`）与管理（Manage，集成频道收敛合并、本机短信源与连接设置）。
+- **本机短信源（可选）**：内置短信监听与转发模块，支持广播 + `ContentObserver` 双监听、双卡槽识别、关键词/号码白黑名单规则、自动附带 `#sms` / `#sim1` / `#otp` 标签、跨路径去重防自环、失败指数退避重试与 7 天回扫补发；可选接入 Shizuku 一键授予 SMS/电话权限、放行受限设置与电池优化白名单。
 - **多种登录方式**：
   - **浏览器 SSO / OIDC 登录**：调用系统浏览器完成认证后通过 `pulse://auth/callback` 安全回跳；
   - **WebView 会话登录**：与服务端同源登录并校验会话；
